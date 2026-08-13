@@ -1,0 +1,1465 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tablero Nacional de Mortalidad — República de Andara (datos simulados)</title>
+<!--
+  ═══════════════════════════════════════════════════════════════════════════
+  TABLERO NACIONAL DE MORTALIDAD — República de Andara (país ficticio)
+  ═══════════════════════════════════════════════════════════════════════════
+  Autor: Daniel Cruz (con Claude) · Archivo 100% autocontenido: sin CDN,
+  sin dependencias, funciona sin internet. Abrir directamente en el navegador.
+
+  ARQUITECTURA DEL ARCHIVO
+  1. CSS      — tokens de color (modo claro/oscuro) + layout de tarjetas.
+  2. HTML     — esqueleto en tres niveles: estratégico / táctico / operativo.
+  3. JS       — (a) modelo demográfico-epidemiológico que SIMULA los datos,
+                (b) métricas (tabla de vida, tasas ajustadas, exceso, AVPP),
+                (c) motor de gráficos SVG/canvas hecho a mano,
+                (d) controlador de filtros que re-renderiza todo.
+
+  Los datos NO son reales: se generan de forma determinista (semilla fija)
+  con patrones calibrados a la literatura (Gompertz, joroba de causas
+  externas, choque COVID, transición epidemiológica). Para conectar datos
+  reales, reemplazar las funciones del bloque "MODELO" por lecturas de un
+  JSON con la misma forma { año, depto, sexo, grupoEdad, causa, defunciones }.
+  ═══════════════════════════════════════════════════════════════════════════
+-->
+<style>
+/* ── 1. TOKENS DE COLOR ─────────────────────────────────────────────────
+   Paleta validada para daltonismo (protán/deután/tritán) en ambos modos.
+   Los gráficos leen estos roles, nunca hex sueltos: cambiar el tema es
+   cambiar estas variables. */
+:root{
+  color-scheme: light;
+  --page:#f9f9f7; --surface:#fcfcfb;
+  --ink:#0b0b0b; --ink2:#52514e; --muted:#898781;
+  --grid:#e1e0d9; --axis:#c3c2b7; --border:rgba(11,11,11,.10);
+  --s1:#2a78d6; --s2:#eb6834; --s3:#1baf7a;          /* series categóricas */
+  --demph:#c9c7bf;                                    /* serie de contexto */
+  --good:#0ca30c; --warn:#fab219; --serious:#ec835a; --crit:#d03b3b;
+  --delta-good:#006300; --delta-bad:#d03b3b;
+  --chip-good-bg:#e3f4e3; --chip-warn-bg:#fdf3dc; --chip-serious-bg:#fdeae2; --chip-crit-bg:#fae3e3;
+}
+:root[data-theme="dark"]{
+  color-scheme: dark;
+  --page:#0d0d0d; --surface:#1a1a19;
+  --ink:#ffffff; --ink2:#c3c2b7; --muted:#898781;
+  --grid:#2c2c2a; --axis:#383835; --border:rgba(255,255,255,.10);
+  --s1:#3987e5; --s2:#d95926; --s3:#199e70;
+  --demph:#4a4a46;
+  --delta-good:#0ca30c; --delta-bad:#d03b3b;
+  --chip-good-bg:#12300f; --chip-warn-bg:#3a2c05; --chip-serious-bg:#3c1d0e; --chip-crit-bg:#3a0f0f;
+}
+
+*{margin:0;padding:0;box-sizing:border-box}
+body{
+  font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  background:var(--page); color:var(--ink); line-height:1.5; font-size:14px;
+}
+.wrap{max-width:1280px;margin:0 auto;padding:20px 24px 48px}
+
+/* ── Cabecera ── */
+header.top{display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;margin-bottom:6px}
+header.top h1{font-size:22px;font-weight:650;letter-spacing:-.2px}
+header.top .sub{color:var(--ink2);font-size:13px;margin-top:2px}
+.sim-badge{display:inline-flex;align-items:center;gap:6px;background:var(--chip-warn-bg);color:var(--ink);
+  border:1px solid var(--border);border-radius:99px;padding:3px 12px;font-size:12px;font-weight:600}
+.sim-badge::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--warn)}
+.top-actions{display:flex;gap:8px;align-items:center}
+button.ghost{background:var(--surface);border:1px solid var(--border);color:var(--ink2);
+  border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer}
+button.ghost:hover{color:var(--ink);border-color:var(--axis)}
+
+/* ── Fila de filtros: una sola fila, arriba de todo lo que afecta ── */
+.filters{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;background:var(--surface);
+  border:1px solid var(--border);border-radius:12px;padding:12px 16px;margin:14px 0 22px}
+.fgroup{display:flex;flex-direction:column;gap:3px}
+.fgroup label{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px}
+.fgroup select{background:var(--page);color:var(--ink);border:1px solid var(--border);
+  border-radius:8px;padding:6px 10px;font-size:13px;min-width:120px}
+.seg{display:flex;border:1px solid var(--border);border-radius:8px;overflow:hidden}
+.seg button{background:var(--page);border:none;color:var(--ink2);padding:6px 12px;font-size:13px;cursor:pointer}
+.seg button.on{background:var(--s1);color:#fff}
+.f-note{margin-left:auto;font-size:12px;color:var(--muted);align-self:center;max-width:320px}
+
+/* ── Secciones por nivel ── */
+.nivel{margin:30px 0 12px;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.nivel .tag{font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;
+  color:var(--s1);border:1px solid var(--border);border-radius:6px;padding:2px 8px;background:var(--surface)}
+.nivel h2{font-size:17px;font-weight:600}
+.nivel .q{color:var(--muted);font-size:13px}
+
+/* ── Tarjetas KPI (nivel estratégico) ── */
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:14px}
+.kpi{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px 16px 12px}
+.kpi .lbl{font-size:12px;color:var(--ink2)}
+.kpi .val{font-size:27px;font-weight:650;margin:2px 0 0;letter-spacing:-.3px}
+.kpi .val small{font-size:13px;font-weight:500;color:var(--muted);margin-left:2px}
+.kpi .delta{font-size:12px;font-weight:600;margin-top:1px}
+.kpi .delta.up-good,.kpi .delta.down-good{color:var(--delta-good)}
+.kpi .delta.up-bad,.kpi .delta.down-bad{color:var(--delta-bad)}
+.kpi .delta span{color:var(--muted);font-weight:400}
+.kpi .spark{margin-top:6px;display:block}
+.chip{display:inline-flex;align-items:center;gap:5px;border-radius:99px;padding:1px 9px;font-size:11px;font-weight:650;margin-top:7px}
+.chip.good{background:var(--chip-good-bg);color:var(--delta-good)}
+.chip.warn{background:var(--chip-warn-bg);color:var(--ink)}
+.chip.serious{background:var(--chip-serious-bg);color:var(--ink)}
+.chip.crit{background:var(--chip-crit-bg);color:var(--crit)}
+
+/* ── Rejillas de gráficos y tarjetas genéricas ── */
+.row2{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:12px;margin-bottom:12px}
+.row2-narrow{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px;margin-bottom:12px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:16px 18px 12px;min-width:0}
+.card h3{font-size:14px;font-weight:600}
+.card .csub{font-size:12px;color:var(--muted);margin:1px 0 10px}
+.card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.tbtn{background:none;border:1px solid var(--border);border-radius:6px;color:var(--muted);
+  font-size:11px;padding:2px 8px;cursor:pointer;white-space:nowrap}
+.tbtn:hover{color:var(--ink)}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--ink2);margin:0 0 6px}
+.legend .li{display:inline-flex;align-items:center;gap:6px}
+.lk{width:14px;height:3px;border-radius:2px;display:inline-block}
+.lsw{width:10px;height:10px;border-radius:3px;display:inline-block}
+figure{margin:0}
+figure svg{display:block;width:100%;height:auto}
+
+/* Vista de tabla (gemela accesible de cada gráfico) */
+.tblview{max-height:280px;overflow:auto;margin-top:4px}
+table.mini{width:100%;border-collapse:collapse;font-size:12px}
+table.mini th{position:sticky;top:0;background:var(--surface);text-align:left;color:var(--muted);
+  font-weight:600;padding:5px 8px;border-bottom:1px solid var(--axis);cursor:default}
+table.mini td{padding:4px 8px;border-bottom:1px solid var(--grid);font-variant-numeric:tabular-nums}
+table.mini td.num{text-align:right}
+
+/* ── Mapa de mosaico (tile grid map) ── */
+.mapgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;max-width:520px}
+.tile{border-radius:8px;padding:8px 9px;min-height:58px;cursor:pointer;border:2px solid transparent;
+  display:flex;flex-direction:column;justify-content:space-between;transition:filter .1s}
+.tile:hover{filter:brightness(1.06)}
+.tile.sel{border-color:var(--ink)}
+.tile .ab{font-size:11px;font-weight:700;letter-spacing:.3px}
+.tile .tv{font-size:13px;font-weight:650;font-variant-numeric:tabular-nums}
+.tile.blank{visibility:hidden;cursor:default}
+.scaleleg{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:11px;color:var(--muted)}
+.scaleleg .bar{height:10px;border-radius:5px;flex:1;max-width:220px}
+
+/* ── Tabla scorecard ── */
+.score-wrap{overflow-x:auto}
+table.score{width:100%;border-collapse:collapse;font-size:12.5px;min-width:760px}
+table.score th{text-align:right;padding:7px 10px;color:var(--muted);font-weight:600;font-size:11.5px;
+  text-transform:uppercase;letter-spacing:.4px;border-bottom:1px solid var(--axis);cursor:pointer;user-select:none;white-space:nowrap}
+table.score th:first-child{text-align:left}
+table.score td{padding:6px 10px;border-bottom:1px solid var(--grid);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+table.score td:first-child{text-align:left;font-weight:600;cursor:pointer}
+table.score tr:hover td{background:var(--page)}
+.mbar{display:inline-block;height:6px;border-radius:3px;background:var(--s1);vertical-align:middle;margin-right:6px}
+.dv{font-weight:600}
+
+/* ── Alertas ── */
+.alerts{display:flex;flex-direction:column;gap:8px}
+.alert{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--border);border-radius:10px;padding:9px 12px;background:var(--page)}
+.alert .sev{flex:0 0 auto;margin-top:2px;width:9px;height:9px;border-radius:50%}
+.alert .at{font-size:13px}
+.alert .at b{font-weight:650}
+.alert .am{font-size:12px;color:var(--muted)}
+
+/* ── Ficha metodológica ── */
+details.ficha{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px 18px;margin-top:10px}
+details.ficha summary{cursor:pointer;font-weight:600;font-size:14px}
+details.ficha .fx{margin:10px 0 0;font-size:13px;color:var(--ink2)}
+details.ficha dt{font-weight:600;color:var(--ink);margin-top:10px}
+details.ficha dd{margin:2px 0 0 0}
+code.f{background:var(--page);border:1px solid var(--border);border-radius:4px;padding:1px 5px;font-size:12px}
+
+/* ── Tooltip compartido ── */
+#tip{position:fixed;z-index:50;pointer-events:none;background:var(--surface);border:1px solid var(--axis);
+  border-radius:8px;padding:8px 11px;font-size:12px;box-shadow:0 4px 14px rgba(0,0,0,.13);display:none;max-width:260px}
+#tip .tt{color:var(--muted);margin-bottom:3px}
+#tip .tr{display:flex;align-items:center;gap:6px;margin-top:2px}
+#tip .tr .k{width:12px;height:3px;border-radius:2px;flex:0 0 auto}
+#tip .tr .v{font-weight:650;font-variant-numeric:tabular-nums}
+#tip .tr .n{color:var(--ink2)}
+
+footer{margin-top:34px;padding-top:14px;border-top:1px solid var(--grid);color:var(--muted);font-size:12px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px}
+
+@media (max-width:720px){
+  .row2,.row2-narrow{grid-template-columns:1fr}
+  .f-note{display:none}
+}
+@media print{
+  .filters,.top-actions,.tbtn{display:none}
+  .card,.kpi{break-inside:avoid;border:1px solid #ccc}
+  body{background:#fff}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- ═══════════ CABECERA ═══════════ -->
+  <header class="top">
+    <div>
+      <h1>Tablero nacional de mortalidad</h1>
+      <div class="sub">República de Andara · Serie 2000–2025 · Corte: 7 de agosto de 2026</div>
+    </div>
+    <div class="top-actions">
+      <span class="sim-badge">Datos simulados — demostración</span>
+      <button class="ghost" id="btn-tema" title="Alternar tema">◐ Tema</button>
+    </div>
+  </header>
+
+  <!-- ═══════════ FILTROS GLOBALES (una fila; afectan todo lo de abajo) ═══════════ -->
+  <div class="filters">
+    <div class="fgroup"><label>Año de referencia</label><select id="f-anio"></select></div>
+    <div class="fgroup"><label>Sexo</label>
+      <select id="f-sexo">
+        <option value="T">Ambos sexos</option><option value="H">Hombres</option><option value="M">Mujeres</option>
+      </select></div>
+    <div class="fgroup"><label>Departamento</label><select id="f-depto"><option value="">Todo el país</option></select></div>
+    <div class="fgroup"><label>Tasa mostrada</label>
+      <div class="seg" id="f-tasa">
+        <button data-v="aj" class="on">Ajustada por edad</button><button data-v="br">Bruta</button>
+      </div></div>
+    <button class="ghost" id="btn-reset" style="align-self:flex-end">Restablecer</button>
+    <div class="f-note">La tasa ajustada elimina el efecto del envejecimiento poblacional (estándar OMS) y es la comparable entre territorios y años.</div>
+  </div>
+
+  <!-- ═══════════ NIVEL 1 · ESTRATÉGICO ═══════════ -->
+  <div class="nivel"><span class="tag">Nivel estratégico</span><h2>¿Vamos bien como país?</h2><span class="q">Metas nacionales y ODS · horizonte de años</span></div>
+
+  <div class="kpis" id="kpi-row"></div>
+
+  <div class="row2">
+    <div class="card">
+      <div class="card-head"><div><h3>Tendencia de la mortalidad, 2000–2025</h3>
+        <div class="csub" id="sub-tendencia">Tasa ajustada por edad, por 100.000 habitantes</div></div>
+        <button class="tbtn" data-table="tendencia">⊞ Tabla</button></div>
+      <div class="legend" id="leg-tendencia"></div>
+      <figure id="ch-tendencia" aria-label="Serie temporal de la tasa de mortalidad"></figure>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><h3>Semáforo de metas 2030</h3>
+        <div class="csub">Avance del año de referencia frente a la meta comprometida</div></div></div>
+      <div id="ch-metas"></div>
+    </div>
+  </div>
+
+  <!-- ═══════════ NIVEL 2 · TÁCTICO ═══════════ -->
+  <div class="nivel"><span class="tag">Nivel táctico</span><h2>¿Dónde y en qué actuar?</h2><span class="q">Causas, territorio y evitabilidad · horizonte de meses</span></div>
+
+  <div class="row2">
+    <div class="card">
+      <div class="card-head"><div><h3>Principales causas de defunción</h3>
+        <div class="csub" id="sub-causas"></div></div>
+        <button class="tbtn" data-table="causas">⊞ Tabla</button></div>
+      <figure id="ch-causas" aria-label="Ranking de causas de muerte"></figure>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><h3>Mortalidad evitable en menores de 75 años</h3>
+        <div class="csub">Defunciones anuales según evitabilidad (clasificación OCDE)</div></div>
+        <button class="tbtn" data-table="evitable">⊞ Tabla</button></div>
+      <div class="legend" id="leg-evitable"></div>
+      <figure id="ch-evitable" aria-label="Mortalidad evitable por año"></figure>
+    </div>
+  </div>
+
+  <div class="row2">
+    <div class="card">
+      <div class="card-head"><div><h3>Defunciones por edad y sexo</h3>
+        <div class="csub" id="sub-piramide"></div></div>
+        <button class="tbtn" data-table="piramide">⊞ Tabla</button></div>
+      <div class="legend" id="leg-piramide"></div>
+      <figure id="ch-piramide" aria-label="Pirámide de defunciones"></figure>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><h3>Mapa territorial</h3>
+        <div class="csub" id="sub-mapa"></div></div></div>
+      <div class="mapgrid" id="ch-mapa"></div>
+      <div class="scaleleg"><span id="map-lo"></span><div class="bar" id="map-bar"></div><span id="map-hi"></span><span style="margin-left:6px">por 100.000 hab.</span></div>
+      <div class="csub" style="margin-top:8px">Mosaico esquemático: cada celda es un departamento (clic para filtrar todo el tablero).</div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:12px">
+    <div class="card-head"><div><h3>Superficie de Lexis — tasa de mortalidad por edad y año</h3>
+      <div class="csub" id="sub-lexis">Cada celda: tasa por 100.000 (escala logarítmica). La cicatriz vertical de 2020–2021 es la pandemia; la banda tenue entre 15 y 39 años, las causas externas.</div></div>
+      <button class="tbtn" data-table="lexis">⊞ Tabla</button></div>
+    <figure style="position:relative">
+      <canvas id="ch-lexis" style="width:100%;display:block;border-radius:6px"></canvas>
+    </figure>
+    <div class="scaleleg"><span>10</span><div class="bar" id="lexis-bar"></div><span>10.000</span><span style="margin-left:6px">defunciones por 100.000 (escala log)</span></div>
+  </div>
+
+  <div class="card" style="margin-bottom:12px">
+    <div class="card-head"><div><h3>Scorecard departamental</h3>
+      <div class="csub" id="sub-score">Clic en un encabezado para ordenar · clic en un departamento para filtrar</div></div></div>
+    <div class="score-wrap"><table class="score" id="ch-score"></table></div>
+  </div>
+
+  <!-- ═══════════ NIVEL 3 · OPERATIVO ═══════════ -->
+  <div class="nivel"><span class="tag">Nivel operativo</span><h2>¿Qué pasa esta semana y qué tan bueno es el dato?</h2><span class="q">Vigilancia y calidad del registro · horizonte de semanas</span></div>
+
+  <div class="row2" style="grid-template-columns:2fr 1fr">
+    <div class="card">
+      <div class="card-head"><div><h3>Vigilancia semanal del exceso de mortalidad</h3>
+        <div class="csub">Defunciones observadas frente a la banda esperada (media histórica ± 2 desviaciones) · país completo, ene 2024 – jul 2026</div></div>
+        <button class="tbtn" data-table="exceso">⊞ Tabla</button></div>
+      <div class="legend" id="leg-exceso"></div>
+      <figure id="ch-exceso" aria-label="Exceso semanal de mortalidad"></figure>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><h3>Alertas activas</h3>
+        <div class="csub">Generadas automáticamente con los umbrales de la ficha metodológica</div></div></div>
+      <div class="alerts" id="ch-alertas"></div>
+    </div>
+  </div>
+
+  <div class="row2-narrow">
+    <div class="card">
+      <div class="card-head"><div><h3>Calidad del registro de defunciones</h3>
+        <div class="csub" id="sub-calidad">Un tablero confiable audita su propio dato</div></div></div>
+      <div class="kpis" id="kpi-calidad" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr))"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><h3>Causas mal definidas por departamento</h3>
+        <div class="csub">% de defunciones con códigos R00–R99 · la línea marca el umbral OPS (10 %)</div></div>
+        <button class="tbtn" data-table="maldef">⊞ Tabla</button></div>
+      <figure id="ch-maldef" aria-label="Porcentaje de causas mal definidas por departamento"></figure>
+    </div>
+  </div>
+
+  <!-- ═══════════ FICHA METODOLÓGICA ═══════════ -->
+  <details class="ficha">
+    <summary>Ficha metodológica — definiciones, fórmulas y simulación de los datos</summary>
+    <dl class="fx">
+      <dt>Tasa ajustada por edad</dt><dd>Estandarización directa con la población estándar mundial de la OMS: <code class="f">Σ(tasaᵢ × pesoOMSᵢ)</code> sobre 19 grupos de edad. Elimina el efecto de la estructura etaria y permite comparar territorios y años.</dd>
+      <dt>Esperanza de vida al nacer</dt><dd>Tabla de vida abreviada a partir de las tasas específicas por edad (<code class="f">qₓ = n·mₓ / (1 + (n−aₓ)·mₓ)</code>).</dd>
+      <dt>Mortalidad evitable</dt><dd>Defunciones en menores de 75 años clasificadas como <b>prevenibles</b> (evitables con política pública: prevención, vacunación, seguridad vial) o <b>tratables</b> (evitables con atención médica oportuna), según las listas OCDE/Eurostat adaptadas.</dd>
+      <dt>Probabilidad de morir entre 30 y 70 (ECNT)</dt><dd>Indicador ODS 3.4.1: <code class="f">₄₀q₃₀ = 1 − Π(1 − ₅qₓ)</code> usando solo las cuatro ECNT principales.</dd>
+      <dt>AVPP</dt><dd>Años de vida potencial perdidos: <code class="f">Σ defuncionesₓ × (75 − edadₓ)</code> para muertes antes de los 75.</dd>
+      <dt>Exceso de mortalidad</dt><dd>Observado − esperado, donde lo esperado se proyecta de la tendencia 2015–2019 (anual) o de la media estacional histórica (semanal). Banda de alerta: ±2 desviaciones.</dd>
+      <dt>Umbrales de alerta</dt><dd>Exceso semanal &gt; banda superior sostenido ≥ 3 semanas · RMM departamental &gt; 70 por 100.000 nacidos vivos (meta ODS 3.1) · causas mal definidas &gt; 20 % (el doble del umbral OPS) · TMI departamental &gt; 18 por 1.000.</dd>
+      <dt>Simulación de los datos</dt><dd>Los microdatos se generan con un modelo determinista (semilla fija) documentado en el código: mortalidad de Gompertz con mejora secular del 1,6 % anual, componente infantil decreciente, «joroba» de causas externas en hombres jóvenes, choque COVID 2020–2021 concentrado en mayores de 50, gradiente territorial ligado a un índice de desarrollo ficticio y subregistro correlacionado inversamente con ese índice. Ningún dato corresponde a un país real.</dd>
+    </dl>
+  </details>
+
+  <footer>
+    <span>República de Andara es un país ficticio; todos los datos son simulados con fines de demostración y portafolio.</span>
+    <span>Elaboración: Daniel Cruz · HTML autocontenido, sin dependencias</span>
+  </footer>
+</div>
+
+<div id="tip" role="tooltip"></div>
+
+<script>
+"use strict";
+/* ═══════════════════════════════════════════════════════════════════════
+   BLOQUE A · UTILIDADES BÁSICAS
+   ═══════════════════════════════════════════════════════════════════════ */
+
+// Generador pseudoaleatorio con semilla fija (mulberry32): cada carga del
+// tablero produce EXACTAMENTE los mismos "datos", como corresponde a una demo.
+function mulberry32(seed){
+  return function(){
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+// Ruido determinista por clave (año, depto…): así un mismo dato es estable
+// aunque se re-renderice mil veces.
+const _noiseCache = new Map();
+function noise(key, spread){                 // devuelve un factor ~N(1, spread)
+  if(!_noiseCache.has(key)){
+    const r = mulberry32(hashStr(key));
+    // suma de 3 uniformes ≈ campana; centrada en 1
+    _noiseCache.set(key, 1 + spread * ((r() + r() + r()) / 1.5 - 1));
+  }
+  return _noiseCache.get(key);
+}
+function hashStr(s){ let h = 2166136261; for(let i=0;i<s.length;i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+
+// Formateo en convención española: 12.345,6
+const _nf = {};
+function fmt(v, dec=0){
+  const k = dec; if(!_nf[k]) _nf[k] = new Intl.NumberFormat("es", {minimumFractionDigits:dec, maximumFractionDigits:dec});
+  return _nf[k].format(v);
+}
+function el(html){ const d = document.createElement("div"); d.innerHTML = html; return d.firstElementChild; }
+function svgEl(tag, attrs){ const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for(const k in attrs) e.setAttribute(k, attrs[k]); return e; }
+function cssVar(name){ return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+
+// Interpolación de color sobre una rampa de hex (para mapa y Lexis)
+function hexToRgb(h){ h = h.replace("#",""); return [parseInt(h.slice(0,2),16), parseInt(h.slice(2,4),16), parseInt(h.slice(4,6),16)]; }
+function ramp(stops, t){                      // t ∈ [0,1] → color interpolado
+  t = Math.max(0, Math.min(1, t));
+  const n = stops.length - 1, i = Math.min(Math.floor(t*n), n-1), f = t*n - i;
+  const a = hexToRgb(stops[i]), b = hexToRgb(stops[i+1]);
+  return `rgb(${Math.round(a[0]+(b[0]-a[0])*f)},${Math.round(a[1]+(b[1]-a[1])*f)},${Math.round(a[2]+(b[2]-a[2])*f)})`;
+}
+function luminance(rgbStr){                   // para decidir tinta clara u oscura dentro de una celda
+  const m = rgbStr.match(/\d+/g).map(Number);
+  return (0.2126*m[0] + 0.7152*m[1] + 0.0722*m[2]) / 255;
+}
+// Rampa secuencial azul (pasos 100→700 de la paleta). En modo oscuro se
+// invierte: "más" debe ser más claro/brillante para resaltar sobre negro.
+const SEQ_LIGHT = ["#cde2fb","#9ec5f4","#6da7ec","#3987e5","#256abf","#184f95","#0d366b"];
+function seqRamp(){ return isDark() ? SEQ_LIGHT.slice().reverse() : SEQ_LIGHT; }
+function isDark(){ return document.documentElement.getAttribute("data-theme") === "dark"; }
+
+/* ═══════════════════════════════════════════════════════════════════════
+   BLOQUE B · MODELO DEMOGRÁFICO-EPIDEMIOLÓGICO (los "datos")
+   Todo el tablero bebe de estas funciones. Para usar datos reales,
+   sustituir este bloque por lecturas a un JSON agregado.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+const YEARS = []; for(let y=2000; y<=2025; y++) YEARS.push(y);
+
+// 19 grupos de edad quinquenales (el primero partido en <1 y 1–4 para poder
+// calcular mortalidad infantil). "who" = peso de la población estándar OMS.
+const AGES = [
+  {lo:0,  hi:0,  n:1, mid:0.5, label:"<1",    who:1.77},
+  {lo:1,  hi:4,  n:4, mid:3,   label:"1–4",   who:7.09},
+  {lo:5,  hi:9,  n:5, mid:7.5, label:"5–9",   who:8.69},
+  {lo:10, hi:14, n:5, mid:12.5,label:"10–14", who:8.60},
+  {lo:15, hi:19, n:5, mid:17.5,label:"15–19", who:8.47},
+  {lo:20, hi:24, n:5, mid:22.5,label:"20–24", who:8.22},
+  {lo:25, hi:29, n:5, mid:27.5,label:"25–29", who:7.93},
+  {lo:30, hi:34, n:5, mid:32.5,label:"30–34", who:7.61},
+  {lo:35, hi:39, n:5, mid:37.5,label:"35–39", who:7.15},
+  {lo:40, hi:44, n:5, mid:42.5,label:"40–44", who:6.59},
+  {lo:45, hi:49, n:5, mid:47.5,label:"45–49", who:6.04},
+  {lo:50, hi:54, n:5, mid:52.5,label:"50–54", who:5.37},
+  {lo:55, hi:59, n:5, mid:57.5,label:"55–59", who:4.55},
+  {lo:60, hi:64, n:5, mid:62.5,label:"60–64", who:3.72},
+  {lo:65, hi:69, n:5, mid:67.5,label:"65–69", who:2.96},
+  {lo:70, hi:74, n:5, mid:72.5,label:"70–74", who:2.21},
+  {lo:75, hi:79, n:5, mid:77.5,label:"75–79", who:1.52},
+  {lo:80, hi:84, n:5, mid:82.5,label:"80–84", who:0.91},
+  {lo:85, hi:99, n:15,mid:90,  label:"85+",   who:0.63},
+];
+const WHO_TOTAL = AGES.reduce((s,a)=>s+a.who,0);
+
+// 16 departamentos ficticios. dev = índice de desarrollo (0–1): gobierna el
+// gradiente de mortalidad Y la calidad del registro (a menos desarrollo, más
+// códigos basura). viol = plus de violencia/causas externas (fronteras).
+// r,c = posición en el mosaico esquemático del mapa.
+const DEPTS = [
+  {id:"CAP", nombre:"Distrito Capital", dev:.92, peso:.18, malDef:4,  viol:0.8, r:2,c:2},
+  {id:"VAC", nombre:"Valle Central",    dev:.78, peso:.12, malDef:6,  viol:0.9, r:2,c:1},
+  {id:"CNO", nombre:"Costa Norte",      dev:.62, peso:.08, malDef:12, viol:1.1, r:0,c:1},
+  {id:"BDO", nombre:"Bahía Dorada",     dev:.70, peso:.07, malDef:9,  viol:1.0, r:0,c:2},
+  {id:"LPA", nombre:"Las Palmas",       dev:.66, peso:.06, malDef:11, viol:1.0, r:2,c:0},
+  {id:"PVI", nombre:"Puerto Viejo",     dev:.55, peso:.05, malDef:15, viol:1.5, r:1,c:0},
+  {id:"RCL", nombre:"Río Claro",        dev:.58, peso:.06, malDef:14, viol:1.1, r:1,c:1},
+  {id:"CSU", nombre:"Costa Sur",        dev:.60, peso:.06, malDef:13, viol:1.0, r:3,c:0},
+  {id:"LAZ", nombre:"Lago Azul",        dev:.52, peso:.05, malDef:16, viol:1.0, r:3,c:1},
+  {id:"SCR", nombre:"San Cristóbal",    dev:.57, peso:.05, malDef:13, viol:1.0, r:4,c:1},
+  {id:"SVE", nombre:"Sierra Verde",     dev:.45, peso:.04, malDef:19, viol:1.2, r:1,c:3},
+  {id:"TBL", nombre:"Tierra Blanca",    dev:.48, peso:.04, malDef:18, viol:1.0, r:3,c:2},
+  {id:"EMI", nombre:"El Mirador",       dev:.50, peso:.04, malDef:17, viol:1.1, r:3,c:3},
+  {id:"ALT", nombre:"Altiplano",        dev:.38, peso:.03, malDef:24, viol:1.0, r:1,c:2},
+  {id:"MAL", nombre:"Montaña Alta",     dev:.40, peso:.03, malDef:22, viol:1.0, r:2,c:3},
+  {id:"LFR", nombre:"La Frontera",      dev:.32, peso:.04, malDef:29, viol:1.7, r:0,c:3},
+];
+(function(){ const s = DEPTS.reduce((a,d)=>a+d.peso,0); DEPTS.forEach(d=>d.peso/=s); })(); // normaliza pesos
+
+// Población total: 11,8 M en 2000, crecimiento que se desacelera (1,2 % → 0,7 %)
+function popTotal(year){
+  let p = 11.8e6;
+  for(let y=2001; y<=year; y++) p *= 1 + (0.012 - 0.005*(y-2000)/25);
+  return p;
+}
+// Estructura etaria: interpola entre una pirámide joven (2000) y una envejecida
+// (2025) — así el tablero puede mostrar el efecto bruta vs. ajustada.
+const SHARE2000 = [2.4,9.2,10.8,10.4,9.8,9.2,8.4,7.6,6.8,6.0,5.2,4.3,3.4,2.6,1.6,1.1,0.7,0.35,0.25];
+const SHARE2025 = [1.5,6.0,7.0,7.4,7.6,7.8,7.6,7.4,7.2,6.9,6.5,6.0,5.4,4.7,3.9,3.0,2.1,1.2,0.8];
+function ageShare(year, gi){
+  const t = (year-2000)/25;
+  const s0 = SHARE2000[gi]/SHARE2000.reduce((a,b)=>a+b,0);
+  const s1 = SHARE2025[gi]/SHARE2025.reduce((a,b)=>a+b,0);
+  return s0 + (s1-s0)*t;
+}
+// Población por celda (año × depto × sexo × grupo). Leve sesgo femenino en
+// edades altas (las mujeres sobreviven más).
+function popCell(year, dept, sex, gi){
+  const base = popTotal(year) * dept.peso * ageShare(year, gi);
+  const fem = 0.492 + 0.0016 * AGES[gi].mid / 10;    // ~49% al nacer, >52% en 85+
+  return base * (sex === "M" ? Math.min(fem, 0.60) : 1 - Math.min(fem, 0.60));
+}
+
+// ── Corazón del modelo: tasa de mortalidad m(edad) por año/sexo/depto ──
+// Tres componentes clásicos + choque pandémico + gradiente territorial:
+//   1. infantil:   alto en <1, cae rápido (mejora secular fuerte)
+//   2. "joroba" de causas externas: pico 15–39, mucho mayor en hombres
+//   3. senescente: Gompertz m = a·e^(b·edad), con mejora secular 1,6 %/año
+function mortRate(age, year, sex, dept){
+  const t = year - 2000;
+  const impSen = Math.pow(1 - 0.016, t);            // mejora secular (crónicas)
+  const impInf = Math.pow(1 - 0.034, t);            // la infantil mejora más rápido
+  const d = dept || {dev:.65, viol:1, id:"NAC"};
+  const devMult = 1.30 - 0.48 * d.dev;              // gradiente territorial (0,86–1,15)
+
+  // componente infantil-niñez (por 1; ~22‰ en <1 en 2000 → ~10‰ en 2025)
+  const infant = 0.024 * impInf * Math.exp(-age / 1.4) + 0.0006 * impInf * Math.exp(-age / 9);
+  // joroba de causas externas centrada en 22 años (accidentes, homicidios, suicidios)
+  const humpBase = sex === "H" ? 0.00165 : 0.00042;
+  const humpTrend = 1 - 0.008 * t;                  // baja lento (tránsito mejora, violencia no tanto)
+  const hump = humpBase * humpTrend * d.viol * Math.exp(-Math.pow(age - 22, 2) / (2 * 13 * 13));
+  // componente senescente (Gompertz); los hombres cargan ~35% de exceso
+  const sen = (sex === "H" ? 0.000052 : 0.000037) * impSen * Math.exp(0.094 * age);
+
+  // choque COVID: multiplicador que crece con la edad, casi nulo bajo 30
+  let covid = 0;
+  const cs = Math.max(0, Math.min(1, (age - 30) / 40));   // 0 a los 30 → 1 a los 70+
+  if(year === 2020) covid = 0.38 * cs;
+  else if(year === 2021) covid = 0.30 * cs;
+  else if(year === 2022) covid = 0.06 * cs;
+  const covidDept = 1 + (d.dev - 0.6) * 0.5;        // pegó algo más en zonas conectadas
+
+  const nz = noise("m" + year + (d.id||"") + sex + Math.round(age/5), 0.025);
+  return (infant + hump + sen) * devMult * (1 + covid * covidDept) * nz;
+}
+
+// ── Causas de muerte ──────────────────────────────────────────────────
+// Peso relativo de cada causa según edad/sexo/año; se normaliza después.
+// grupo: I transmisibles/perinatales · II crónicas (ECNT) · III externas
+const CAUSES = [
+  {id:"cardio", nombre:"Enfermedades cardiovasculares", grupo:"II",  ecnt:true,  prev:.30, trat:.45},
+  {id:"cancer", nombre:"Tumores malignos",              grupo:"II",  ecnt:true,  prev:.25, trat:.35},
+  {id:"diab",   nombre:"Diabetes mellitus",             grupo:"II",  ecnt:true,  prev:.45, trat:.35},
+  {id:"repc",   nombre:"Respiratorias crónicas",        grupo:"II",  ecnt:true,  prev:.40, trat:.30},
+  {id:"ira",    nombre:"Infecciones respiratorias",     grupo:"I",   ecnt:false, prev:.35, trat:.50},
+  {id:"infec",  nombre:"Infecciosas y parasitarias",    grupo:"I",   ecnt:false, prev:.55, trat:.35},
+  {id:"perin",  nombre:"Afecciones perinatales",        grupo:"I",   ecnt:false, prev:.30, trat:.55},
+  {id:"transito",nombre:"Accidentes de tránsito",       grupo:"III", ecnt:false, prev:.85, trat:.10},
+  {id:"homic",  nombre:"Agresiones (homicidios)",       grupo:"III", ecnt:false, prev:.90, trat:.05},
+  {id:"suic",   nombre:"Lesiones autoinfligidas",       grupo:"III", ecnt:false, prev:.80, trat:.10},
+  {id:"extot",  nombre:"Otras causas externas",         grupo:"III", ecnt:false, prev:.70, trat:.15},
+  {id:"resto",  nombre:"Demás causas definidas",        grupo:"II",  ecnt:false, prev:.15, trat:.25},
+];
+function causeWeight(c, age, sex, year){
+  const t = (year-2000)/25;
+  switch(c.id){
+    case "cardio":   return 0.05 + Math.pow(Math.max(age-25,0)/60, 2.1) * 4.1;
+    case "cancer":   return 0.04 + Math.pow(Math.max(age-25,0)/60, 1.9) * (2.5 + 0.55*t);
+    case "diab":     return (0.01 + Math.pow(Math.max(age-30,0)/60, 2.0) * 1.1) * (1 + 0.75*t);
+    case "repc":     return 0.01 + Math.pow(Math.max(age-40,0)/55, 2.4) * 0.9;
+    case "ira":      return (age<5 ? 0.9 : 0.05 + Math.pow(Math.max(age-55,0)/45,2)*0.9) * (1.25 - 0.5*t);
+    case "infec":    return (age<5 ? 1.1 : 0.22) * (1.35 - 0.75*t);
+    case "perin":    return age < 1 ? 6.5 : 0;
+    case "transito": return Math.exp(-Math.pow(age-24,2)/(2*15*15)) * (sex==="H"?1.15:0.38) * (1.1 - 0.4*t);
+    case "homic":    return Math.exp(-Math.pow(age-26,2)/(2*11*11)) * (sex==="H"?1.30:0.16) * (0.95 + 0.20*t);
+    case "suic":     return Math.exp(-Math.pow(age-30,2)/(2*17*17)) * (sex==="H"?0.48:0.15) * (0.85 + 0.55*t);
+    case "extot":    return 0.16 * (sex==="H"?1.25:0.8);
+    case "resto":    return 0.55 + Math.pow(age/90, 2) * 1.3;
+  }
+  return 0;
+}
+// % de defunciones mal definidas (códigos R00–R99): parámetro departamental
+// con mejora lenta en el tiempo. Se descuenta proporcionalmente de las causas.
+function malDefPct(year, dept){
+  const base = dept ? dept.malDef : DEPTS.reduce((s,d)=>s + d.malDef*d.peso, 0);
+  return base * Math.pow(1 - 0.012, year-2000) * noise("md" + year + (dept?dept.id:"N"), 0.05);
+}
+
+// Nacimientos: tasa bruta de natalidad decreciente 22,5‰ → 13,8‰
+function births(year, dept){
+  const cbr = (22.5 - 8.7*(year-2000)/25) / 1000;
+  return popTotal(year) * (dept ? dept.peso : 1) * cbr;
+}
+// Razón de mortalidad materna (por 100.000 NV): cae de ~92 a ~44. El gradiente
+// territorial es fuerte a propósito: la RMM depende del acceso a atención
+// obstétrica y la peor región suele casi duplicar la media nacional.
+function rmm(year, dept){
+  const base = 92 * Math.pow(1 - 0.028, year-2000);
+  const mult = dept ? (2.1 - 1.55*dept.dev) : 1;
+  return base * mult * noise("rmm" + year + (dept?dept.id:"N"), 0.07);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   BLOQUE C · MÉTRICAS DERIVADAS (lo que un epidemiólogo calcularía)
+   ═══════════════════════════════════════════════════════════════════════ */
+
+// Agrega defunciones y población por grupo de edad para el filtro dado.
+// sex = "T" combina ambos; dept = null es el país completo.
+const _aggCache = new Map();
+function aggregate(year, sex, dept){
+  const key = year + "|" + sex + "|" + (dept ? dept.id : "N");
+  if(_aggCache.has(key)) return _aggCache.get(key);
+  const rows = AGES.map((g, gi) => {
+    let deaths = 0, pop = 0;
+    const sexes = sex === "T" ? ["H","M"] : [sex];
+    const depts = dept ? [dept] : DEPTS;
+    for(const d of depts) for(const s of sexes){
+      const p = popCell(year, d, s, gi);
+      pop += p;
+      deaths += p * mortRate(g.mid, year, s, d);
+    }
+    return {g, deaths, pop, m: deaths/pop};
+  });
+  _aggCache.set(key, rows);
+  return rows;
+}
+const sumDeaths = rows => rows.reduce((s,r)=>s+r.deaths,0);
+const sumPop    = rows => rows.reduce((s,r)=>s+r.pop,0);
+
+function crudeRate(rows){ return sumDeaths(rows)/sumPop(rows)*1e5; }
+function adjRate(rows){   // estandarización directa con población OMS
+  return rows.reduce((s,r,i)=>s + r.m * AGES[i].who/WHO_TOTAL, 0) * 1e5;
+}
+function rate(rows){ return state.tasa === "aj" ? adjRate(rows) : crudeRate(rows); }
+
+// Tabla de vida abreviada → esperanza de vida al nacer.
+function lifeExpectancy(rows){
+  let l = 100000, T = 0;
+  const Ls = [];
+  for(let i=0;i<rows.length;i++){
+    const g = AGES[i], m = rows[i].m;
+    const a = i===0 ? 0.3 : 0.5;                     // fracción media vivida por quienes mueren
+    let q = i === rows.length-1 ? 1 : (g.n*m)/(1+(g.n*(1-a))*m);
+    q = Math.min(q, 1);
+    const d = l*q;
+    const L = i === rows.length-1 ? (m>0 ? l/m : 0) : g.n*(l-d) + a*g.n*d;
+    Ls.push(L); T += L; l -= d;
+  }
+  return T/100000;
+}
+// ODS 3.4.1 — probabilidad de morir entre 30 y 70 SOLO por las 4 ECNT.
+function q3070(year, sex, dept){
+  const sexes = sex==="T" ? ["H","M"] : [sex];
+  const depts = dept ? [dept] : DEPTS;
+  let prod = 1;
+  for(let gi=7; gi<=14; gi++){                       // grupos 30–34 … 65–69 (parcial 65-69→70 aprox.)
+    const g = AGES[gi];
+    let dE=0, p=0;
+    for(const d of depts) for(const s of sexes){
+      const pc = popCell(year, d, s, gi); p += pc;
+      const mAll = mortRate(g.mid, year, s, d);
+      // fracción del total que corresponde a ECNT según la mezcla de causas
+      let wT=0, wE=0;
+      for(const c of CAUSES){ const w = causeWeight(c, g.mid, s, year); wT += w; if(c.ecnt) wE += w; }
+      dE += pc * mAll * (wE/wT);
+    }
+    const mE = dE/p, q = 5*mE/(1+2.5*mE);
+    prod *= (1-q);
+  }
+  return 1 - prod;
+}
+// AVPP: años perdidos antes de los 75.
+function avpp(rows){
+  return rows.reduce((s,r,i)=> AGES[i].mid < 75 ? s + r.deaths*(75-AGES[i].mid) : s, 0);
+}
+// Mortalidad infantil por 1.000 nacidos vivos.
+function tmi(year, dept){
+  const rows = aggregate(year, "T", dept);
+  return rows[0].deaths / births(year, dept) * 1000;
+}
+// Defunciones por causa (año/sexo/depto), con "mal definidas" extraída
+// proporcionalmente del total según el parámetro de calidad del registro.
+function deathsByCause(year, sex, dept){
+  const sexes = sex==="T" ? ["H","M"] : [sex];
+  const depts = dept ? [dept] : DEPTS;
+  const out = {}; CAUSES.forEach(c => out[c.id] = 0);
+  let total = 0;
+  for(const d of depts) for(const s of sexes) for(let gi=0; gi<AGES.length; gi++){
+    const g = AGES[gi];
+    const dd = popCell(year, d, s, gi) * mortRate(g.mid, year, s, d);
+    total += dd;
+    let wT = 0; const ws = CAUSES.map(c => { const w = causeWeight(c, g.mid, s, year); wT += w; return w; });
+    CAUSES.forEach((c,ci) => out[c.id] += dd * ws[ci]/wT);
+  }
+  // separa mal definidas (promedio ponderado si es país completo)
+  const md = dept ? malDefPct(year, dept)/100
+                  : DEPTS.reduce((s,d)=>s + malDefPct(year,d)/100 * d.peso, 0);
+  const defined = {};
+  CAUSES.forEach(c => defined[c.nombre] = out[c.id] * (1-md));
+  defined["Causas mal definidas"] = total * md;
+  return {porCausa: defined, total};
+}
+// Evitables: reparte defunciones <75 en prevenible / tratable / no evitable
+// según los coeficientes de cada causa; TODO lo de 75+ cuenta como no evitable.
+function avoidable(year, sex, dept){
+  const sexes = sex==="T" ? ["H","M"] : [sex];
+  const depts = dept ? [dept] : DEPTS;
+  let prev=0, trat=0, no=0;
+  for(const d of depts) for(const s of sexes) for(let gi=0; gi<AGES.length; gi++){
+    const g = AGES[gi];
+    const dd = popCell(year, d, s, gi) * mortRate(g.mid, year, s, d);
+    if(g.mid >= 75){ no += dd; continue; }
+    let wT = 0; const ws = CAUSES.map(c => { const w = causeWeight(c, g.mid, s, year); wT += w; return w; });
+    CAUSES.forEach((c,ci) => {
+      const share = dd * ws[ci]/wT;
+      prev += share * c.prev; trat += share * c.trat; no += share * (1 - c.prev - c.trat);
+    });
+  }
+  return {prev, trat, no};
+}
+// Exceso anual: observado vs. proyección log-lineal de 2015–2019.
+function excessYear(year, sex, dept){
+  const obs = sumDeaths(aggregate(year, sex, dept));
+  const xs = [2015,2016,2017,2018,2019];
+  const ys = xs.map(y => Math.log(sumDeaths(aggregate(y, sex, dept))));
+  const n = xs.length, mx = xs.reduce((a,b)=>a+b)/n, my = ys.reduce((a,b)=>a+b)/n;
+  const b = xs.reduce((s,x,i)=>s+(x-mx)*(ys[i]-my),0) / xs.reduce((s,x)=>s+(x-mx)*(x-mx),0);
+  const exp_ = Math.exp(my + b*(year - mx));
+  return {obs, esperado: exp_, pct: (obs-exp_)/exp_*100};
+}
+
+// ── Serie semanal para vigilancia (ene 2024 – jul 2026, nacional) ──
+// esperado = nivel anual/52 × factor estacional (invierno austral jun–ago);
+// observado = esperado × episodios inyectados + ruido Poisson-normal.
+function weeklySeries(){
+  const weeks = [];
+  const rnd = mulberry32(777);
+  for(let y=2024; y<=2026; y++){
+    const wmax = y===2026 ? 31 : 52;                 // corte: semana 31 de 2026
+    const annual = sumDeaths(aggregate(Math.min(y,2025), "T", null)) * (y===2026 ? 1.005 : 1);
+    for(let w=1; w<=wmax; w++){
+      const season = 1 + 0.12 * Math.cos(2*Math.PI*(w-27)/52);   // pico semana ~27 (invierno austral)
+      const esperado = annual/52 * season;
+      let episodio = 0;
+      if(y===2024 && w>=24 && w<=32) episodio = 0.07 * Math.sin(Math.PI*(w-24)/8);        // ola leve
+      if(y===2025 && w>=22 && w<=35) episodio = 0.19 * Math.sin(Math.PI*(w-22)/13);       // ola respiratoria fuerte
+      if(y===2026 && w>=26)          episodio = 0.11 * Math.sin(Math.PI*Math.min(w-26,10)/12); // ola en curso
+      const sd = Math.sqrt(esperado) * 1.6;
+      const obs = esperado * (1+episodio) + (rnd()+rnd()+rnd()-1.5)*sd;
+      weeks.push({y, w, esperado, obs, lo: esperado-2*sd, hi: esperado+2*sd});
+    }
+  }
+  return weeks;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   BLOQUE D · MOTOR DE GRÁFICOS (SVG a mano) + tooltip + vistas de tabla
+   ═══════════════════════════════════════════════════════════════════════ */
+
+const tip = document.getElementById("tip");
+function showTip(x, y, title, rows){
+  // rows: [{color?, name, value}] — el valor va en negrita, la clave es un
+  // trazo corto del color de la serie (identidad nunca solo por texto).
+  tip.innerHTML = "";
+  const t = document.createElement("div"); t.className = "tt"; t.textContent = title; tip.appendChild(t);
+  rows.forEach(r => {
+    const d = document.createElement("div"); d.className = "tr";
+    if(r.color){ const k = document.createElement("span"); k.className = "k"; k.style.background = r.color; d.appendChild(k); }
+    const v = document.createElement("span"); v.className = "v"; v.textContent = r.value; d.appendChild(v);
+    const n = document.createElement("span"); n.className = "n"; n.textContent = r.name; d.appendChild(n);
+    tip.appendChild(d);
+  });
+  tip.style.display = "block";
+  const bw = tip.offsetWidth, bh = tip.offsetHeight;
+  tip.style.left = Math.min(x + 14, window.innerWidth - bw - 10) + "px";
+  tip.style.top  = Math.max(8, Math.min(y - bh - 12, window.innerHeight - bh - 10)) + "px";
+}
+function hideTip(){ tip.style.display = "none"; }
+
+function niceTicks(max, count=5){
+  const raw = max/count, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1,2,2.5,5,10].map(s=>s*mag).find(s => max/s <= count) || 10*mag;
+  const ticks = []; for(let v=0; v<=max*1.0001; v+=step) ticks.push(v);
+  return ticks;
+}
+
+// Registro de vistas de tabla: cada gráfico declara su gemelo accesible y el
+// botón "⊞ Tabla" alterna entre figura y tabla sin perder nada.
+const tableData = {};
+function registerTable(key, cols, rows){ tableData[key] = {cols, rows}; }
+document.querySelectorAll(".tbtn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const key = btn.dataset.table;
+    const card = btn.closest(".card");
+    const fig = card.querySelector("figure");
+    let tv = card.querySelector(".tblview");
+    if(tv){ tv.remove(); fig.style.display = ""; btn.textContent = "⊞ Tabla"; return; }
+    const td = tableData[key]; if(!td) return;
+    fig.style.display = "none";
+    tv = document.createElement("div"); tv.className = "tblview";
+    const tbl = document.createElement("table"); tbl.className = "mini";
+    const tr = document.createElement("tr");
+    td.cols.forEach(c => { const th = document.createElement("th"); th.textContent = c; tr.appendChild(th); });
+    const thead = document.createElement("thead"); thead.appendChild(tr); tbl.appendChild(thead);
+    const tb = document.createElement("tbody");
+    td.rows.forEach(r => {
+      const tr2 = document.createElement("tr");
+      r.forEach((v,i) => { const tdd = document.createElement("td"); if(i>0) tdd.className = "num"; tdd.textContent = v; tr2.appendChild(tdd); });
+      tb.appendChild(tr2);
+    });
+    tbl.appendChild(tb); tv.appendChild(tbl);
+    fig.after(tv); btn.textContent = "▦ Gráfico";
+  });
+});
+
+// ── Gráfico de líneas con crosshair (una escala, nunca doble eje) ──
+function lineChart(elId, {series, xs, yFmt, refX, note, h=250}){
+  const host = document.getElementById(elId); host.innerHTML = "";
+  const W = Math.max(host.clientWidth || 560, 320), H = h;
+  const m = {t:14, r:56, b:26, l:44};
+  const iw = W - m.l - m.r, ih = H - m.t - m.b;
+  const ymax = Math.max(...series.flatMap(s => s.data)) * 1.08;
+  const X = i => m.l + iw * (xs.length===1 ? .5 : i/(xs.length-1));
+  const Y = v => m.t + ih * (1 - v/ymax);
+  const svg = svgEl("svg", {viewBox:`0 0 ${W} ${H}`, role:"img"});
+
+  niceTicks(ymax).forEach(v => {                     // rejilla horizontal fina
+    svg.appendChild(svgEl("line", {x1:m.l, x2:W-m.r, y1:Y(v), y2:Y(v), stroke:"var(--grid)", "stroke-width":1}));
+    const t = svgEl("text", {x:m.l-6, y:Y(v)+3.5, "text-anchor":"end", "font-size":10.5, fill:"var(--muted)"});
+    t.textContent = fmt(v); svg.appendChild(t);
+  });
+  xs.forEach((x,i) => {
+    if(i % Math.ceil(xs.length/9) !== 0 && i !== xs.length-1) return;
+    const t = svgEl("text", {x:X(i), y:H-8, "text-anchor":"middle", "font-size":10.5, fill:"var(--muted)"});
+    t.textContent = x; svg.appendChild(t);
+  });
+  if(refX != null){                                  // línea del año de referencia
+    const i = xs.indexOf(refX);
+    if(i >= 0) svg.appendChild(svgEl("line", {x1:X(i), x2:X(i), y1:m.t, y2:m.t+ih, stroke:"var(--axis)", "stroke-width":1}));
+  }
+  if(note){                                          // anotación puntual (p. ej. COVID)
+    const i = xs.indexOf(note.x);
+    if(i >= 0){
+      const t = svgEl("text", {x:X(i), y:m.t+2, "text-anchor":"middle", "font-size":10.5, fill:"var(--muted)"});
+      t.textContent = note.label; svg.appendChild(t);
+    }
+  }
+  series.forEach(s => {                              // líneas de 2 px + etiqueta al final
+    const pts = s.data.map((v,i) => `${X(i)},${Y(v)}`).join(" ");
+    svg.appendChild(svgEl("polyline", {points:pts, fill:"none", stroke:s.color, "stroke-width":2, "stroke-linejoin":"round", "stroke-linecap":"round", opacity: s.dim ? .55 : 1}));
+    const lastY = Y(s.data[s.data.length-1]);
+    const lbl = svgEl("text", {x:W-m.r+6, y:lastY+3.5, "font-size":11, "font-weight":600, fill:"var(--ink2)"});
+    lbl.textContent = s.name; svg.appendChild(lbl);
+    svg.appendChild(svgEl("circle", {cx:X(xs.length-1), cy:lastY, r:3.5, fill:s.color, stroke:"var(--surface)", "stroke-width":2}));
+  });
+
+  // crosshair: apunta a la X más cercana y el tooltip lista TODAS las series
+  const cross = svgEl("line", {y1:m.t, y2:m.t+ih, stroke:"var(--axis)", "stroke-width":1, opacity:0});
+  svg.appendChild(cross);
+  svg.addEventListener("pointermove", ev => {
+    const r = svg.getBoundingClientRect();
+    const px = (ev.clientX - r.left) * (W / r.width);
+    const i = Math.round((px - m.l)/iw * (xs.length-1));
+    if(i < 0 || i >= xs.length){ cross.setAttribute("opacity",0); hideTip(); return; }
+    cross.setAttribute("x1", X(i)); cross.setAttribute("x2", X(i)); cross.setAttribute("opacity",1);
+    showTip(ev.clientX, ev.clientY, xs[i], series.map(s => ({color:s.color, name:s.name, value:yFmt(s.data[i])})));
+  });
+  svg.addEventListener("pointerleave", () => { cross.setAttribute("opacity",0); hideTip(); });
+  host.appendChild(svg);
+}
+
+// ── Barras horizontales (una serie → un solo color; valor en la punta) ──
+function hBarChart(elId, {items, color="var(--s1)", vFmt, refLine, tipRows, h}){
+  const host = document.getElementById(elId); host.innerHTML = "";
+  const W = Math.max(host.clientWidth || 520, 320);
+  const bar = 18, gap = 8, m = {t:6, r:64, b:refLine ? 20 : 6, l:160};
+  const H = h || items.length*(bar+gap) + m.t + m.b;
+  const iw = W - m.l - m.r;
+  const vmax = Math.max(...items.map(it => it.v), refLine ? refLine.v*1.15 : 0) * 1.02;
+  const svg = svgEl("svg", {viewBox:`0 0 ${W} ${H}`, role:"img"});
+  items.forEach((it, i) => {
+    const y = m.t + i*(bar+gap);
+    const w = Math.max(2, iw * it.v/vmax);
+    const lbl = svgEl("text", {x:m.l-8, y:y+bar/2+3.5, "text-anchor":"end", "font-size":11.5, fill:"var(--ink2)"});
+    lbl.textContent = it.name.length > 24 ? it.name.slice(0,23)+"…" : it.name; svg.appendChild(lbl);
+    const rect = svgEl("rect", {x:m.l, y, width:w, height:bar, fill: it.color || color, rx:4});
+    svg.appendChild(rect);
+    const val = svgEl("text", {x:m.l+w+6, y:y+bar/2+3.5, "font-size":11, "font-weight":600, fill:"var(--ink)", "font-variant-numeric":"tabular-nums"});
+    val.textContent = vFmt(it.v); svg.appendChild(val);
+    // zona de hover más grande que la barra
+    const hit = svgEl("rect", {x:0, y:y-gap/2, width:W, height:bar+gap, fill:"transparent"});
+    hit.addEventListener("pointermove", ev => showTip(ev.clientX, ev.clientY, it.name, (tipRows ? tipRows(it) : [{value:vFmt(it.v), name:""}])));
+    hit.addEventListener("pointerleave", hideTip);
+    svg.appendChild(hit);
+  });
+  if(refLine){                                       // umbral de referencia (hairline)
+    const x = m.l + iw*refLine.v/vmax;
+    svg.appendChild(svgEl("line", {x1:x, x2:x, y1:m.t-2, y2:H-m.b+2, stroke:"var(--axis)", "stroke-width":1}));
+    const t = svgEl("text", {x, y:H-6, "text-anchor":"middle", "font-size":10.5, fill:"var(--muted)"});
+    t.textContent = refLine.label; svg.appendChild(t);
+  }
+  host.appendChild(svg);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   BLOQUE E · ESTADO GLOBAL + RENDERIZADO DE CADA SECCIÓN
+   ═══════════════════════════════════════════════════════════════════════ */
+
+const state = {anio:2025, sexo:"T", depto:null, tasa:"aj", sortCol:"aj", sortDir:-1};
+const sexoTxt = () => state.sexo === "T" ? "ambos sexos" : (state.sexo === "H" ? "hombres" : "mujeres");
+const ambitoTxt = () => state.depto ? state.depto.nombre : "todo el país";
+const tasaTxt = () => state.tasa === "aj" ? "tasa ajustada por edad" : "tasa bruta";
+
+// ── E1. Fila de KPI estratégicos ──
+function renderKPIs(){
+  const y = state.anio, sx = state.sexo, dp = state.depto;
+  const rowsNow = aggregate(y, sx, dp);
+  const rowsPrev = y > 2000 ? aggregate(y-1, sx, dp) : null;
+  const spark = getter => YEARS.slice(-14).map(getter);      // mini-tendencia de 14 años
+
+  // definición declarativa de las 6 tarjetas: valor, delta, meta y dirección buena
+  const kpis = [
+    {lbl:"Esperanza de vida al nacer", unit:"años", dec:1,
+      v: lifeExpectancy(rowsNow), pv: rowsPrev ? lifeExpectancy(rowsPrev) : null,
+      goodUp:true, sp: spark(yy => lifeExpectancy(aggregate(yy, sx, dp)))},
+    {lbl: state.tasa==="aj" ? "Tasa ajustada de mortalidad" : "Tasa bruta de mortalidad", unit:"por 100 mil", dec:1,
+      v: rate(rowsNow), pv: rowsPrev ? rate(rowsPrev) : null,
+      goodUp:false, sp: spark(yy => rate(aggregate(yy, sx, dp)))},
+    {lbl:"Razón de mortalidad materna", unit:"por 100 mil NV", dec:1,
+      v: rmm(y, dp), pv: rmm(y-1, dp), goodUp:false, meta:{v:70, txt:"Meta ODS < 70"},
+      sp: spark(yy => rmm(yy, dp))},
+    {lbl:"Mortalidad infantil", unit:"por 1.000 NV", dec:1,
+      v: tmi(y, dp), pv: tmi(y-1, dp), goodUp:false, meta:{v:12, txt:"Meta < 12"},
+      sp: spark(yy => tmi(yy, dp))},
+    {lbl:"Prob. de morir 30–70 (ECNT)", unit:"%", dec:1,
+      v: q3070(y, sx, dp)*100, pv: q3070(y-1, sx, dp)*100, goodUp:false, meta:{v:15, txt:"Meta 2030 < 15 %"},
+      sp: spark(yy => q3070(yy, sx, dp)*100)},
+    {lbl:"Exceso de mortalidad", unit:"% vs. esperado", dec:1,
+      v: excessYear(y, sx, dp).pct, pv: null, goodUp:false, zero:true,
+      sp: spark(yy => excessYear(yy, sx, dp).pct)},
+  ];
+  const host = document.getElementById("kpi-row"); host.innerHTML = "";
+  kpis.forEach(k => {
+    const card = document.createElement("div"); card.className = "kpi";
+    let deltaHtml = "";
+    if(k.pv != null){
+      const d = k.v - k.pv, up = d >= 0;
+      const cls = up ? (k.goodUp ? "up-good" : "up-bad") : (k.goodUp ? "down-bad" : "down-good");
+      deltaHtml = `<div class="delta ${cls}">${up?"▲":"▼"} ${fmt(Math.abs(d), k.dec)} <span>vs. ${y-1}</span></div>`;
+    } else if(k.zero){
+      const cls = k.v > 5 ? "up-bad" : "down-good";
+      deltaHtml = `<div class="delta ${cls}">${k.v>5?"▲ sobre lo esperado":"≈ dentro de lo esperado"}</div>`;
+    }
+    let chip = "";
+    if(k.meta){
+      const ok = k.v < k.meta.v, near = k.v < k.meta.v*1.25;
+      chip = `<span class="chip ${ok?"good":(near?"warn":"crit")}">${ok?"✓":"!"} ${k.meta.txt}</span>`;
+    } else if(k.zero){
+      const lvl = k.v > 15 ? ["crit","! crítico"] : k.v > 5 ? ["warn","! vigilar"] : ["good","✓ normal"];
+      chip = `<span class="chip ${lvl[0]}">${lvl[1]}</span>`;
+    }
+    // sparkline: línea 2px en gris de contexto + punto final en color de serie
+    const sMin = Math.min(...k.sp), sMax = Math.max(...k.sp), rng = (sMax-sMin)||1;
+    const pts = k.sp.map((v,i)=>`${4 + i*(112/(k.sp.length-1))},${20 - (v-sMin)/rng*16}`).join(" ");
+    const last = pts.split(" ").pop().split(",");
+    card.innerHTML = `
+      <div class="lbl">${k.lbl}</div>
+      <div class="val">${fmt(k.v, k.dec)}<small>${k.unit}</small></div>
+      ${deltaHtml}${chip}
+      <svg class="spark" viewBox="0 0 120 24" width="120" height="24" aria-hidden="true">
+        <polyline points="${pts}" fill="none" stroke="var(--demph)" stroke-width="2" stroke-linejoin="round"/>
+        <circle cx="${last[0]}" cy="${last[1]}" r="3" fill="var(--s1)" stroke="var(--surface)" stroke-width="1.5"/>
+      </svg>`;
+    host.appendChild(card);
+  });
+}
+
+// ── E2. Tendencia 2000–2025 ──
+function renderTendencia(){
+  document.getElementById("sub-tendencia").textContent =
+    `${tasaTxt()[0].toUpperCase()+tasaTxt().slice(1)}, por 100.000 · ${ambitoTxt()}`;
+  const dp = state.depto;
+  const serie = sx => YEARS.map(y => rate(aggregate(y, sx, dp)));
+  let series;
+  if(state.sexo === "T"){
+    series = [
+      {name:"Hombres", color:"var(--s1)", data:serie("H")},
+      {name:"Mujeres", color:"var(--s2)", data:serie("M")},
+      {name:"Total",   color:"var(--demph)", data:serie("T"), dim:true},
+    ];
+  } else {
+    // énfasis: la serie elegida en color, el total nacional como contexto gris
+    series = [
+      {name: state.sexo==="H"?"Hombres":"Mujeres", color:"var(--s1)", data:serie(state.sexo)},
+      {name:"Ambos", color:"var(--demph)", data:serie("T"), dim:true},
+    ];
+  }
+  const leg = document.getElementById("leg-tendencia");
+  leg.innerHTML = series.map(s=>`<span class="li"><span class="lk" style="background:${s.color}"></span>${s.name}</span>`).join("");
+  lineChart("ch-tendencia", {series, xs:YEARS, yFmt:v=>fmt(v,1)+" por 100 mil",
+    refX: state.anio, note:{x:2020, label:"COVID-19"}});
+  registerTable("tendencia", ["Año", ...series.map(s=>s.name)],
+    YEARS.map((y,i)=>[y, ...series.map(s=>fmt(s.data[i],1))]));
+}
+
+// ── E3. Semáforo de metas ──
+function renderMetas(){
+  const y = state.anio, dp = state.depto;
+  const rows = [
+    {n:"Razón de mortalidad materna", v:rmm(y,dp), meta:70,  unit:"por 100 mil NV", base:rmm(2015,dp)},
+    {n:"Mortalidad infantil",         v:tmi(y,dp), meta:12,  unit:"por 1.000 NV",   base:tmi(2015,dp)},
+    {n:"Prob. morir 30–70 por ECNT",  v:q3070(y,state.sexo,dp)*100, meta:15, unit:"%", base:q3070(2015,state.sexo,dp)*100},
+    {n:"Causas mal definidas",        v:malDefPct(y,dp), meta:10, unit:"%", base:malDefPct(2015,dp)},
+  ];
+  const host = document.getElementById("ch-metas"); host.innerHTML = "";
+  rows.forEach(r => {
+    // avance = recorrido desde la línea base 2015 hacia la meta (0–100 %)
+    const prog = Math.max(0, Math.min(1, (r.base - r.v)/(r.base - r.meta || 1)));
+    const ok = r.v <= r.meta, near = r.v <= r.meta*1.25;
+    const cls = ok ? "good" : near ? "warn" : "crit";
+    const col = ok ? "var(--good)" : near ? "var(--warn)" : "var(--crit)";
+    host.appendChild(el(`
+      <div style="padding:9px 0;border-bottom:1px solid var(--grid)">
+        <div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline">
+          <span style="font-size:13px">${r.n}</span>
+          <span class="chip ${cls}" style="margin:0">${ok?"✓ meta cumplida":(near?"! cerca de la meta":"✗ lejos de la meta")}</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;margin-top:6px">
+          <div style="flex:1;height:8px;border-radius:4px;background:var(--grid);overflow:hidden">
+            <div style="width:${Math.round(prog*100)}%;height:100%;border-radius:4px;background:${col}"></div>
+          </div>
+          <span style="font-size:12.5px;font-variant-numeric:tabular-nums"><b>${fmt(r.v,1)}</b> <span style="color:var(--muted)">/ meta ${fmt(r.meta,0)} ${r.unit}</span></span>
+        </div>
+      </div>`));
+  });
+  host.appendChild(el(`<div class="csub" style="margin-top:8px">Avance medido desde la línea base 2015. Metas: ODS 3.1, 3.2 y 3.4 + umbral OPS de calidad del registro.</div>`));
+}
+
+// ── E4. Ranking de causas ──
+function renderCausas(){
+  const {porCausa, total} = deathsByCause(state.anio, state.sexo, state.depto);
+  const items = Object.entries(porCausa).map(([name,v])=>({name, v})).sort((a,b)=>b.v-a.v).slice(0,10);
+  // comparación con 2015 para el tooltip (misma causa, mismo filtro)
+  const prev = deathsByCause(2015, state.sexo, state.depto).porCausa;
+  document.getElementById("sub-causas").textContent =
+    `Defunciones ${state.anio}, ${sexoTxt()} · ${ambitoTxt()} · total ${fmt(total)}`;
+  hBarChart("ch-causas", {items, vFmt:v=>fmt(Math.round(v)),
+    tipRows: it => [
+      {value:fmt(Math.round(it.v)), name:"defunciones"},
+      {value:fmt(it.v/total*100,1)+" %", name:"del total"},
+      {value:(it.v>=(prev[it.name]||0)?"▲ ":"▼ ")+fmt(Math.abs(it.v-(prev[it.name]||0))/Math.max(prev[it.name]||1,1)*100,0)+" %", name:"vs. 2015"},
+    ]});
+  registerTable("causas", ["Causa","Defunciones","% del total"],
+    items.map(it=>[it.name, fmt(Math.round(it.v)), fmt(it.v/total*100,1)+" %"]));
+}
+
+// ── E5. Evitabilidad (columnas apiladas por año) ──
+function renderEvitable(){
+  const cats = [
+    {k:"prev", n:"Prevenible (falla de política pública)", c:"var(--s1)"},
+    {k:"trat", n:"Tratable (falla de atención médica)",    c:"var(--s2)"},
+    {k:"no",   n:"No evitable",                            c:"var(--demph)"},
+  ];
+  const data = YEARS.map(y => avoidable(y, state.sexo, state.depto));
+  const leg = document.getElementById("leg-evitable");
+  leg.innerHTML = cats.map(c=>`<span class="li"><span class="lsw" style="background:${c.c}"></span>${c.n}</span>`).join("");
+
+  const host = document.getElementById("ch-evitable"); host.innerHTML = "";
+  const W = Math.max(host.clientWidth || 520, 320), H = 250;
+  const m = {t:12, r:8, b:26, l:52};
+  const iw = W-m.l-m.r, ih = H-m.t-m.b;
+  const totMax = Math.max(...data.map(d=>d.prev+d.trat+d.no)) * 1.06;
+  const bw = Math.min(24, iw/YEARS.length - 2);
+  const svg = svgEl("svg", {viewBox:`0 0 ${W} ${H}`, role:"img"});
+  niceTicks(totMax,4).forEach(v => {
+    const y = m.t + ih*(1-v/totMax);
+    svg.appendChild(svgEl("line",{x1:m.l,x2:W-m.r,y1:y,y2:y,stroke:"var(--grid)","stroke-width":1}));
+    const t = svgEl("text",{x:m.l-6,y:y+3.5,"text-anchor":"end","font-size":10.5,fill:"var(--muted)"});
+    t.textContent = v>=1000 ? fmt(v/1000)+" mil" : fmt(v); svg.appendChild(t);
+  });
+  YEARS.forEach((y,i) => {
+    const x = m.l + iw*(i+0.5)/YEARS.length - bw/2;
+    let acc = 0;
+    const tot = data[i].prev + data[i].trat + data[i].no;
+    // segmentos apilados con hueco de 2 px del color de la superficie
+    cats.forEach((c,ci) => {
+      const v = data[i][c.k];
+      const hpx = ih*v/totMax;
+      const rect = svgEl("rect", {x, y: m.t+ih-acc-hpx, width:bw, height:Math.max(hpx-2,1),
+        fill:c.c, rx: ci===cats.length-1 ? 4 : 0});
+      svg.appendChild(rect);
+      acc += hpx;
+    });
+    if(i % 5 === 0 || i === YEARS.length-1){
+      const t = svgEl("text",{x:x+bw/2,y:H-8,"text-anchor":"middle","font-size":10.5,fill:"var(--muted)"});
+      t.textContent = y; svg.appendChild(t);
+    }
+    const hit = svgEl("rect",{x:x-1,y:m.t,width:bw+2,height:ih,fill:"transparent"});
+    hit.addEventListener("pointermove", ev => showTip(ev.clientX, ev.clientY, y,
+      cats.map(c=>({color:c.c, name:c.n.split(" (")[0], value:fmt(Math.round(data[i][c.k]))}))
+      .concat([{value:fmt((data[i].prev+data[i].trat)/tot*100,0)+" %", name:"del total era evitable"}])));
+    hit.addEventListener("pointerleave", hideTip);
+    svg.appendChild(hit);
+  });
+  host.appendChild(svg);
+  registerTable("evitable", ["Año","Prevenibles","Tratables","No evitables","% evitable"],
+    YEARS.map((y,i)=>{const d=data[i],t=d.prev+d.trat+d.no;
+      return [y,fmt(Math.round(d.prev)),fmt(Math.round(d.trat)),fmt(Math.round(d.no)),fmt((d.prev+d.trat)/t*100,1)+" %"];}));
+}
+
+// ── E6. Pirámide de defunciones ──
+function renderPiramide(){
+  document.getElementById("sub-piramide").textContent =
+    `Defunciones ${state.anio} · ${ambitoTxt()} · la asimetría 15–39 son las causas externas masculinas`;
+  const dp = state.depto;
+  const H_ = AGES.map((g,gi)=>{ let s=0; (dp?[dp]:DEPTS).forEach(d=>s+=popCell(state.anio,d,"H",gi)*mortRate(g.mid,state.anio,"H",d)); return s; });
+  const M_ = AGES.map((g,gi)=>{ let s=0; (dp?[dp]:DEPTS).forEach(d=>s+=popCell(state.anio,d,"M",gi)*mortRate(g.mid,state.anio,"M",d)); return s; });
+  const dimH = state.sexo==="M", dimM = state.sexo==="H";   // el filtro de sexo atenúa el otro lado
+
+  const leg = document.getElementById("leg-piramide");
+  leg.innerHTML = `<span class="li"><span class="lsw" style="background:var(--s1);opacity:${dimH?.3:1}"></span>Hombres</span>
+                   <span class="li"><span class="lsw" style="background:var(--s2);opacity:${dimM?.3:1}"></span>Mujeres</span>`;
+  const host = document.getElementById("ch-piramide"); host.innerHTML = "";
+  const W = Math.max(host.clientWidth || 520, 320), rowH = 13, gap = 3;
+  const m = {t:8, r:16, b:22, l:16}, cw = 46;               // cw = columna central de etiquetas
+  const H = AGES.length*(rowH+gap) + m.t + m.b;
+  const half = (W - m.l - m.r - cw)/2;
+  const vmax = Math.max(...H_, ...M_) * 1.04;
+  const svg = svgEl("svg", {viewBox:`0 0 ${W} ${H}`, role:"img"});
+  const cx = m.l + half;                                     // borde derecho del lado hombres
+  AGES.forEach((g,gi) => {
+    const y = m.t + (AGES.length-1-gi)*(rowH+gap);           // <1 abajo, 85+ arriba
+    const wh = half*H_[gi]/vmax, wm = half*M_[gi]/vmax;
+    svg.appendChild(svgEl("rect",{x:cx-wh, y, width:Math.max(wh,1), height:rowH, fill:"var(--s1)", rx:3, opacity:dimH?.25:1}));
+    svg.appendChild(svgEl("rect",{x:cx+cw, y, width:Math.max(wm,1), height:rowH, fill:"var(--s2)", rx:3, opacity:dimM?.25:1}));
+    const t = svgEl("text",{x:cx+cw/2, y:y+rowH-3, "text-anchor":"middle","font-size":9.5, fill:"var(--muted)"});
+    t.textContent = g.label; svg.appendChild(t);
+    const hit = svgEl("rect",{x:0,y:y-1,width:W,height:rowH+2,fill:"transparent"});
+    hit.addEventListener("pointermove", ev => showTip(ev.clientX, ev.clientY, "Edad "+g.label,
+      [{color:cssVar("--s1"), name:"hombres", value:fmt(Math.round(H_[gi]))},
+       {color:cssVar("--s2"), name:"mujeres", value:fmt(Math.round(M_[gi]))}]));
+    hit.addEventListener("pointerleave", hideTip);
+    svg.appendChild(hit);
+  });
+  const cap = svgEl("text",{x:cx, y:H-6, "text-anchor":"end", "font-size":10.5, fill:"var(--muted)"});
+  cap.textContent = "← "+fmt(Math.round(vmax))+" defunciones"; svg.appendChild(cap);
+  const cap2 = svgEl("text",{x:cx+cw, y:H-6, "text-anchor":"start", "font-size":10.5, fill:"var(--muted)"});
+  cap2.textContent = fmt(Math.round(vmax))+" defunciones →"; svg.appendChild(cap2);
+  host.appendChild(svg);
+  registerTable("piramide", ["Grupo de edad","Hombres","Mujeres"],
+    AGES.map((g,gi)=>[g.label, fmt(Math.round(H_[gi])), fmt(Math.round(M_[gi]))]).reverse());
+}
+
+// ── E7. Mapa de mosaico ──
+function renderMapa(){
+  document.getElementById("sub-mapa").textContent =
+    `${tasaTxt()[0].toUpperCase()+tasaTxt().slice(1)} por departamento, ${state.anio} · ${sexoTxt()}`;
+  const host = document.getElementById("ch-mapa"); host.innerHTML = "";
+  const vals = DEPTS.map(d => ({d, v: rate(aggregate(state.anio, state.sexo, d))}));
+  const lo = Math.min(...vals.map(x=>x.v)), hi = Math.max(...vals.map(x=>x.v));
+  const stops = seqRamp();
+  // rejilla 5×4: celdas vacías donde no hay departamento (forma del país)
+  const grid = {}; vals.forEach(x => grid[x.d.r+","+x.d.c] = x);
+  for(let r=0; r<5; r++) for(let c=0; c<4; c++){
+    const cell = grid[r+","+c];
+    if(!cell){ host.appendChild(el(`<div class="tile blank"></div>`)); continue; }
+    const t = (cell.v-lo)/((hi-lo)||1);
+    const bg = ramp(stops, t);
+    const ink = luminance(bg) > 0.52 ? "#0b0b0b" : "#ffffff";  // tinta según luminancia del relleno
+    const tile = el(`<div class="tile${state.depto && state.depto.id===cell.d.id ? " sel":""}" style="background:${bg};color:${ink}" role="button" tabindex="0" aria-label="${cell.d.nombre}: ${fmt(cell.v,1)} por 100.000">
+        <span class="ab">${cell.d.id}</span><span class="tv">${fmt(cell.v,0)}</span></div>`);
+    tile.addEventListener("click", () => {                     // clic = filtrar todo el tablero
+      state.depto = (state.depto && state.depto.id === cell.d.id) ? null : cell.d;
+      document.getElementById("f-depto").value = state.depto ? state.depto.id : "";
+      renderAll();
+    });
+    tile.addEventListener("pointermove", ev => showTip(ev.clientX, ev.clientY, cell.d.nombre,
+      [{value:fmt(cell.v,1), name:"por 100.000 ("+(state.tasa==="aj"?"ajustada":"bruta")+")"},
+       {value:fmt(malDefPct(state.anio, cell.d),1)+" %", name:"causas mal definidas"}]));
+    tile.addEventListener("pointerleave", hideTip);
+    host.appendChild(tile);
+  }
+  document.getElementById("map-lo").textContent = fmt(lo,0);
+  document.getElementById("map-hi").textContent = fmt(hi,0);
+  document.getElementById("map-bar").style.background =
+    `linear-gradient(90deg, ${stops[0]}, ${stops[3]}, ${stops[6]})`;
+}
+
+// ── E8. Superficie de Lexis (canvas) ──
+function renderLexis(){
+  const cv = document.getElementById("ch-lexis");
+  const cssW = cv.parentElement.clientWidth - 0 || 900;
+  const H = 340, dpr = window.devicePixelRatio || 1;
+  cv.width = cssW*dpr; cv.height = H*dpr; cv.style.height = H+"px";
+  const ctx = cv.getContext("2d");
+  ctx.scale(dpr,dpr);
+  const m = {t:8, r:14, b:26, l:40};
+  const iw = cssW-m.l-m.r, ih = H-m.t-m.b;
+  const AMAX = 90;
+  const cellW = iw/YEARS.length, cellH = ih/(AMAX+1);
+  const stops = seqRamp();
+  const dp = state.depto, sx = state.sexo;
+  // escala log fija 10 → 10.000 por 100k: comparable entre filtros
+  const LO = Math.log10(10), HI = Math.log10(10000);
+  ctx.clearRect(0,0,cssW,H);
+  for(let yi=0; yi<YEARS.length; yi++){
+    for(let a=0; a<=AMAX; a++){
+      // tasa del modelo a resolución de UN año de edad (promedia sexos si "T")
+      let mv;
+      if(sx==="T") mv = (mortRate(a, YEARS[yi], "H", dp) + mortRate(a, YEARS[yi], "M", dp))/2;
+      else mv = mortRate(a, YEARS[yi], sx, dp);
+      const t = (Math.log10(Math.max(mv*1e5, 10)) - LO)/(HI-LO);
+      ctx.fillStyle = ramp(stops, t);
+      // edad crece hacia ARRIBA (convención Lexis)
+      ctx.fillRect(m.l + yi*cellW, m.t + ih - (a+1)*cellH, Math.ceil(cellW)+.5, Math.ceil(cellH)+.5);
+    }
+  }
+  // ejes y rótulos mínimos
+  ctx.fillStyle = cssVar("--muted"); ctx.font = "10.5px system-ui"; ctx.textAlign = "center";
+  YEARS.forEach((y,i)=>{ if(i%5===0 || i===YEARS.length-1) ctx.fillText(y, m.l+(i+.5)*cellW, H-9); });
+  ctx.textAlign = "right";
+  [0,20,40,60,80].forEach(a => ctx.fillText(a, m.l-6, m.t+ih-a*cellH+3));
+  ctx.save(); ctx.translate(11, m.t+ih/2); ctx.rotate(-Math.PI/2); ctx.textAlign="center";
+  ctx.fillText("Edad", 0, 0); ctx.restore();
+
+  document.getElementById("lexis-bar").style.background =
+    `linear-gradient(90deg, ${stops[0]}, ${stops[3]}, ${stops[6]})`;
+  document.getElementById("sub-lexis").textContent =
+    `Tasa por edad simple y año, ${sexoTxt()} · ${ambitoTxt()} · escala log. La franja vertical 2020–2021 es el choque COVID; la banda tenue 15–39, las causas externas.`;
+
+  // tooltip por celda (el canvas entero es zona de hover)
+  cv.onpointermove = ev => {
+    const r = cv.getBoundingClientRect();
+    const x = ev.clientX-r.left, y = ev.clientY-r.top;
+    const yi = Math.floor((x-m.l)/cellW), a = Math.floor((m.t+ih-y)/cellH);
+    if(yi<0||yi>=YEARS.length||a<0||a>AMAX){ hideTip(); return; }
+    let mv;
+    if(sx==="T") mv = (mortRate(a, YEARS[yi], "H", dp)+mortRate(a, YEARS[yi], "M", dp))/2;
+    else mv = mortRate(a, YEARS[yi], sx, dp);
+    showTip(ev.clientX, ev.clientY, `${YEARS[yi]} · edad ${a}`,
+      [{value:fmt(mv*1e5,0), name:"defunciones por 100.000"}]);
+  };
+  cv.onpointerleave = hideTip;
+  // tabla gemela (resumida a quinquenios para que sea legible)
+  const yrs5 = YEARS.filter(y=>y%5===0);
+  registerTable("lexis", ["Edad \\ Año", ...yrs5],
+    [0,10,20,30,40,50,60,70,80,90].map(a =>
+      [a, ...yrs5.map(y => { const v = sx==="T" ? (mortRate(a,y,"H",dp)+mortRate(a,y,"M",dp))/2 : mortRate(a,y,sx,dp); return fmt(v*1e5,0); })]));
+}
+
+// ── E9. Scorecard departamental ──
+function renderScore(){
+  const y = state.anio, sx = state.sexo;
+  const rows = DEPTS.map(d => {
+    const agg = aggregate(y, sx, d);
+    const aj = adjRate(agg), br = crudeRate(agg);
+    const prev5 = adjRate(aggregate(y-5 >= 2000 ? y-5 : 2000, sx, d));
+    return {d, def: sumDeaths(agg), aj, br, dl: (aj-prev5)/prev5*100,
+            rmm: rmm(y,d), tmi: tmi(y,d), md: malDefPct(y,d)};
+  });
+  const cols = [
+    {k:"nombre", n:"Departamento"}, {k:"def", n:"Defunciones"},
+    {k:"aj", n:"Tasa ajustada"}, {k:"br", n:"Tasa bruta"}, {k:"dl", n:"Δ 5 años"},
+    {k:"rmm", n:"RMM"}, {k:"tmi", n:"TMI"}, {k:"md", n:"% mal definidas"},
+  ];
+  rows.sort((a,b) => {
+    const k = state.sortCol;
+    const av = k==="nombre" ? a.d.nombre : a[k], bv = k==="nombre" ? b.d.nombre : b[k];
+    return (av<bv?-1:av>bv?1:0) * state.sortDir;
+  });
+  const maxAj = Math.max(...rows.map(r=>r.aj));
+  const tbl = document.getElementById("ch-score"); tbl.innerHTML = "";
+  const thr = document.createElement("tr");
+  cols.forEach(c => {
+    const th = document.createElement("th");
+    th.textContent = c.n + (state.sortCol===c.k ? (state.sortDir<0?" ▼":" ▲") : "");
+    th.addEventListener("click", () => {
+      if(state.sortCol===c.k) state.sortDir *= -1; else { state.sortCol = c.k; state.sortDir = -1; }
+      renderScore();
+    });
+    thr.appendChild(th);
+  });
+  tbl.appendChild(thr);
+  rows.forEach(r => {
+    const tr = document.createElement("tr");
+    // microbarra proporcional en la columna de tasa ajustada
+    const dlCls = r.dl <= 0 ? "var(--delta-good)" : "var(--delta-bad)";
+    const mdWarn = r.md > 20 ? " style='color:var(--crit);font-weight:650'" : (r.md > 10 ? " style='color:var(--ink)'" : "");
+    tr.innerHTML = `
+      <td>${r.d.nombre}</td>
+      <td>${fmt(Math.round(r.def))}</td>
+      <td><span class="mbar" style="width:${Math.round(r.aj/maxAj*70)}px"></span>${fmt(r.aj,1)}</td>
+      <td>${fmt(r.br,1)}</td>
+      <td class="dv" style="color:${dlCls}">${r.dl<=0?"▼":"▲"} ${fmt(Math.abs(r.dl),1)} %</td>
+      <td>${fmt(r.rmm,1)}</td>
+      <td>${fmt(r.tmi,1)}</td>
+      <td${mdWarn}>${fmt(r.md,1)} %</td>`;
+    tr.firstElementChild.addEventListener("click", () => {
+      state.depto = (state.depto && state.depto.id === r.d.id) ? null : r.d;
+      document.getElementById("f-depto").value = state.depto ? state.depto.id : "";
+      renderAll();
+    });
+    tbl.appendChild(tr);
+  });
+  document.getElementById("sub-score").textContent =
+    `Año ${y}, ${sexoTxt()} · tasas por 100.000 · RMM por 100.000 NV · TMI por 1.000 NV · Δ de la tasa ajustada vs. ${Math.max(y-5,2000)} · clic para ordenar o filtrar`;
+}
+
+// ── E10. Vigilancia semanal ──
+function renderExceso(){
+  const wk = weeklySeries();
+  const host = document.getElementById("ch-exceso"); host.innerHTML = "";
+  const W = Math.max(host.clientWidth || 640, 360), H = 240;
+  const m = {t:10, r:12, b:26, l:48};
+  const iw = W-m.l-m.r, ih = H-m.t-m.b;
+  const vmax = Math.max(...wk.map(p=>Math.max(p.obs,p.hi))) * 1.05;
+  const vmin = Math.min(...wk.map(p=>Math.min(p.obs,p.lo))) * 0.92;
+  const X = i => m.l + iw*i/(wk.length-1);
+  const Y = v => m.t + ih*(1-(v-vmin)/(vmax-vmin));
+  const svg = svgEl("svg", {viewBox:`0 0 ${W} ${H}`, role:"img"});
+  niceTicks(vmax,4).filter(v=>v>=vmin).forEach(v => {
+    svg.appendChild(svgEl("line",{x1:m.l,x2:W-m.r,y1:Y(v),y2:Y(v),stroke:"var(--grid)","stroke-width":1}));
+    const t = svgEl("text",{x:m.l-6,y:Y(v)+3.5,"text-anchor":"end","font-size":10.5,fill:"var(--muted)"});
+    t.textContent = fmt(v/1000,1)+" mil"; svg.appendChild(t);
+  });
+  // banda esperada (±2 DE) como polígono suave al 12 % de opacidad
+  const bandPts = wk.map((p,i)=>`${X(i)},${Y(p.hi)}`).concat(wk.slice().reverse().map((p)=>{const i=wk.indexOf(p);return `${X(i)},${Y(p.lo)}`;})).join(" ");
+  const band = svgEl("polygon",{points:bandPts, fill:cssVar("--s1"), opacity:.13});
+  svg.appendChild(band);
+  svg.appendChild(svgEl("polyline",{points:wk.map((p,i)=>`${X(i)},${Y(p.esperado)}`).join(" "),
+    fill:"none", stroke:"var(--s1)", "stroke-width":1.5, "stroke-dasharray":"none", opacity:.75}));
+  // línea observada; las semanas en exceso se marcan con punto crítico
+  svg.appendChild(svgEl("polyline",{points:wk.map((p,i)=>`${X(i)},${Y(p.obs)}`).join(" "),
+    fill:"none", stroke:"var(--s2)", "stroke-width":2, "stroke-linejoin":"round"}));
+  wk.forEach((p,i)=>{ if(p.obs > p.hi){
+    svg.appendChild(svgEl("circle",{cx:X(i), cy:Y(p.obs), r:2.6, fill:"var(--crit)", stroke:"var(--surface)","stroke-width":1.5}));
+  }});
+  // rótulos de eje X: enero de cada año
+  wk.forEach((p,i)=>{ if(p.w===1){
+    const t = svgEl("text",{x:X(i),y:H-8,"text-anchor":"middle","font-size":10.5,fill:"var(--muted)"});
+    t.textContent = "ene "+p.y; svg.appendChild(t);
+  }});
+  const leg = document.getElementById("leg-exceso");
+  leg.innerHTML = `<span class="li"><span class="lk" style="background:var(--s2)"></span>Observado</span>
+    <span class="li"><span class="lk" style="background:var(--s1)"></span>Esperado</span>
+    <span class="li"><span class="lsw" style="background:var(--s1);opacity:.2"></span>Banda ±2 DE</span>
+    <span class="li"><span class="lsw" style="background:var(--crit);border-radius:50%;width:8px;height:8px"></span>Semana en exceso</span>`;
+  const cross = svgEl("line",{y1:m.t,y2:m.t+ih,stroke:"var(--axis)","stroke-width":1,opacity:0});
+  svg.appendChild(cross);
+  svg.addEventListener("pointermove", ev => {
+    const r = svg.getBoundingClientRect();
+    const px = (ev.clientX-r.left)*(W/r.width);
+    const i = Math.max(0, Math.min(wk.length-1, Math.round((px-m.l)/iw*(wk.length-1))));
+    const p = wk[i];
+    cross.setAttribute("x1",X(i)); cross.setAttribute("x2",X(i)); cross.setAttribute("opacity",1);
+    const exc = (p.obs-p.esperado)/p.esperado*100;
+    showTip(ev.clientX, ev.clientY, `Semana ${p.w} de ${p.y}`, [
+      {color:cssVar("--s2"), name:"observado", value:fmt(Math.round(p.obs))},
+      {color:cssVar("--s1"), name:"esperado", value:fmt(Math.round(p.esperado))},
+      {name:"exceso", value:(exc>=0?"+":"")+fmt(exc,1)+" %"},
+    ]);
+  });
+  svg.addEventListener("pointerleave", ()=>{cross.setAttribute("opacity",0); hideTip();});
+  host.appendChild(svg);
+  registerTable("exceso", ["Semana","Observado","Esperado","Exceso %"],
+    wk.map(p=>[`S${p.w} ${p.y}`, fmt(Math.round(p.obs)), fmt(Math.round(p.esperado)), fmt((p.obs-p.esperado)/p.esperado*100,1)+" %"]));
+  return wk;
+}
+
+// ── E11. Alertas automáticas (derivadas de los datos, no decorativas) ──
+function renderAlertas(wk){
+  const host = document.getElementById("ch-alertas"); host.innerHTML = "";
+  const alerts = [];
+  // 1) exceso semanal sostenido (≥3 de las últimas 6 semanas sobre la banda)
+  const last6 = wk.slice(-6), nExc = last6.filter(p=>p.obs>p.hi).length;
+  if(nExc >= 3){
+    const pct = (last6.reduce((s,p)=>s+p.obs,0)/last6.reduce((s,p)=>s+p.esperado,0)-1)*100;
+    alerts.push({sev:"crit", t:`<b>Exceso de mortalidad en curso</b>: ${nExc} de las últimas 6 semanas sobre la banda esperada`, m:`+${fmt(pct,1)} % acumulado en 6 semanas · probable ola respiratoria de invierno`});
+  }
+  // 2) RMM departamental sobre la meta ODS
+  DEPTS.map(d=>({d, v:rmm(state.anio,d)})).filter(x=>x.v>70).sort((a,b)=>b.v-a.v).slice(0,2)
+    .forEach(x=>alerts.push({sev:"serious", t:`<b>${x.d.nombre}</b>: razón de mortalidad materna sobre la meta ODS`, m:`${fmt(x.v,1)} por 100.000 NV (meta &lt; 70) · revisar red obstétrica`}));
+  // 3) calidad del registro: mal definidas al doble del umbral OPS
+  DEPTS.map(d=>({d, v:malDefPct(state.anio,d)})).filter(x=>x.v>20).sort((a,b)=>b.v-a.v).slice(0,2)
+    .forEach(x=>alerts.push({sev:"warn", t:`<b>${x.d.nombre}</b>: causas mal definidas al doble del umbral OPS`, m:`${fmt(x.v,1)} % de códigos R00–R99 · sus tasas "bajas" pueden ser subregistro, no éxito`}));
+  // 4) TMI departamental alta
+  DEPTS.map(d=>({d, v:tmi(state.anio,d)})).filter(x=>x.v>18).sort((a,b)=>b.v-a.v).slice(0,1)
+    .forEach(x=>alerts.push({sev:"serious", t:`<b>${x.d.nombre}</b>: mortalidad infantil elevada`, m:`${fmt(x.v,1)} por 1.000 NV (media nacional ${fmt(tmi(state.anio,null),1)})`}));
+  if(!alerts.length) alerts.push({sev:"good", t:"Sin alertas activas con los umbrales vigentes", m:"Todos los indicadores dentro de banda"});
+  const col = {crit:"var(--crit)", serious:"var(--serious)", warn:"var(--warn)", good:"var(--good)"};
+  alerts.forEach(a => host.appendChild(el(
+    `<div class="alert"><span class="sev" style="background:${col[a.sev]}"></span>
+     <div><div class="at">${a.t}</div><div class="am">${a.m}</div></div></div>`)));
+}
+
+// ── E12. Calidad del registro ──
+function renderCalidad(){
+  const y = state.anio, dp = state.depto;
+  const md = dp ? malDefPct(y,dp) : DEPTS.reduce((s,d)=>s+malDefPct(y,d)*d.peso,0);
+  // completitud y rezago: derivados del índice de desarrollo (simulados)
+  const dev = dp ? dp.dev : DEPTS.reduce((s,d)=>s+d.dev*d.peso,0);
+  const compl = 86 + dev*13 * Math.pow(1.004, y-2000); // mejora lenta
+  const rezago = Math.round(38 - dev*22);
+  const host = document.getElementById("kpi-calidad"); host.innerHTML = "";
+  [
+    {l:"Completitud del registro", v:Math.min(compl,99.4), u:"%", dec:1, ok:v=>v>=95, warn:v=>v>=90},
+    {l:"Causas mal definidas", v:md, u:"%", dec:1, ok:v=>v<10, warn:v=>v<20},
+    {l:"Rezago mediano de certificación", v:rezago, u:"días", dec:0, ok:v=>v<=15, warn:v=>v<=25},
+  ].forEach(k => {
+    const cls = k.ok(k.v) ? "good" : k.warn(k.v) ? "warn" : "crit";
+    const txt = cls==="good" ? "✓ adecuado" : cls==="warn" ? "! mejorable" : "✗ deficiente";
+    host.appendChild(el(`<div class="kpi"><div class="lbl">${k.l}</div>
+      <div class="val">${fmt(k.v,k.dec)}<small>${k.u}</small></div>
+      <span class="chip ${cls}">${txt}</span></div>`));
+  });
+  document.getElementById("sub-calidad").textContent =
+    `${ambitoTxt()[0].toUpperCase()+ambitoTxt().slice(1)}, ${y} · un tablero confiable audita su propio dato`;
+}
+function renderMalDef(){
+  const items = DEPTS.map(d => ({name:d.nombre, v:malDefPct(state.anio,d)}))
+    .sort((a,b)=>b.v-a.v);
+  hBarChart("ch-maldef", {items, vFmt:v=>fmt(v,1)+" %",
+    refLine:{v:10, label:"umbral OPS 10 %"},
+    tipRows: it => [{value:fmt(it.v,1)+" %", name:"códigos R00–R99"}]});
+  registerTable("maldef", ["Departamento","% mal definidas"], items.map(it=>[it.name, fmt(it.v,1)+" %"]));
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   BLOQUE F · CONTROLADOR — filtros, tema y arranque
+   ═══════════════════════════════════════════════════════════════════════ */
+
+function renderAll(){
+  renderKPIs(); renderTendencia(); renderMetas();
+  renderCausas(); renderEvitable(); renderPiramide(); renderMapa(); renderLexis(); renderScore();
+  const wk = renderExceso(); renderAlertas(wk);
+  renderCalidad(); renderMalDef();
+}
+
+// poblar filtros
+(function initFilters(){
+  const fa = document.getElementById("f-anio");
+  YEARS.slice().reverse().forEach(y => { const o = document.createElement("option"); o.value = y; o.textContent = y; fa.appendChild(o); });
+  fa.value = state.anio;
+  fa.addEventListener("change", () => { state.anio = +fa.value; renderAll(); });
+
+  document.getElementById("f-sexo").addEventListener("change", ev => { state.sexo = ev.target.value; renderAll(); });
+
+  const fd = document.getElementById("f-depto");
+  DEPTS.slice().sort((a,b)=>a.nombre.localeCompare(b.nombre)).forEach(d => {
+    const o = document.createElement("option"); o.value = d.id; o.textContent = d.nombre; fd.appendChild(o);
+  });
+  fd.addEventListener("change", () => { state.depto = DEPTS.find(d=>d.id===fd.value) || null; renderAll(); });
+
+  document.querySelectorAll("#f-tasa button").forEach(b => b.addEventListener("click", () => {
+    document.querySelectorAll("#f-tasa button").forEach(x=>x.classList.remove("on"));
+    b.classList.add("on"); state.tasa = b.dataset.v; renderAll();
+  }));
+
+  document.getElementById("btn-reset").addEventListener("click", () => {
+    state.anio = 2025; state.sexo = "T"; state.depto = null; state.tasa = "aj";
+    fa.value = 2025; document.getElementById("f-sexo").value = "T"; fd.value = "";
+    document.querySelectorAll("#f-tasa button").forEach(x=>x.classList.toggle("on", x.dataset.v==="aj"));
+    renderAll();
+  });
+
+  // tema claro/oscuro: re-render completo porque canvas y mapa calculan color en JS
+  const saved = localStorage.getItem("tema");
+  if(saved) document.documentElement.setAttribute("data-theme", saved);
+  else if(window.matchMedia("(prefers-color-scheme: dark)").matches)
+    document.documentElement.setAttribute("data-theme", "dark");
+  document.getElementById("btn-tema").addEventListener("click", () => {
+    const next = isDark() ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    localStorage.setItem("tema", next);
+    renderAll();
+  });
+})();
+
+// re-render al cambiar el ancho (los SVG se calculan con el ancho real)
+let _rz; window.addEventListener("resize", () => { clearTimeout(_rz); _rz = setTimeout(renderAll, 200); });
+
+renderAll();
+</script>
+</body>
+</html>

@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Manual metodológico — Tablero de mortalidad y ENT (El Salvador, simulación)</title>
+<!--
+  Manual metodológico del tablero el-salvador.html.
+  Documento fuente en HTML; se imprime a PDF con Chrome headless.
+  Autor: Daniel Cruz (con Claude). Datos del tablero: 100 % simulados.
+-->
+<style>
+@page{ size:A4; margin:16mm 15mm }
+*{margin:0;padding:0;box-sizing:border-box}
+:root{
+  --ink:#101418; --ink2:#485058; --muted:#7a828c;
+  --line:#d9dee5; --soft:#f1f4f8; --accent:#2a78d6; --accent2:#eb6834;
+  --warnbg:#fcf2d9;
+}
+body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);
+  font-size:10.5pt;line-height:1.55}
+.doc{max-width:100%}
+
+/* portada compacta */
+.cover{border-bottom:3px solid var(--accent);padding-bottom:14px;margin-bottom:18px}
+.cover .kicker{font-size:9pt;letter-spacing:2px;text-transform:uppercase;color:var(--accent);font-weight:700}
+.cover h1{font-size:21pt;font-weight:700;letter-spacing:-.3pt;margin:4px 0 2px}
+.cover .sub{font-size:11pt;color:var(--ink2)}
+.cover .meta{font-size:9pt;color:var(--muted);margin-top:8px}
+.aviso{background:var(--warnbg);border:1px solid #e8d9a8;border-radius:6px;padding:8px 12px;
+  font-size:9pt;margin-top:10px}
+
+h2{font-size:14pt;font-weight:700;margin:22px 0 6px;padding-top:6px;border-top:2px solid var(--ink);
+  break-after:avoid}
+h2 .n{color:var(--accent)}
+h3{font-size:11.5pt;font-weight:700;margin:14px 0 4px;break-after:avoid}
+h3 .n{color:var(--accent)}
+p{margin:4px 0}
+.lead{color:var(--ink2)}
+
+/* bloque de indicador */
+.bloque{border:1px solid var(--line);border-radius:8px;padding:10px 14px;margin:8px 0 14px}
+.formula,.cond,table,.lect{break-inside:avoid}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:4px 18px}
+.campo{font-size:9.5pt;margin:2px 0}
+.campo b{color:var(--ink)}
+.campo .et{display:inline-block;font-size:8pt;font-weight:700;letter-spacing:.8px;text-transform:uppercase;
+  color:var(--muted);width:86px}
+.formula{background:var(--soft);border-left:3px solid var(--accent);border-radius:0 6px 6px 0;
+  padding:7px 12px;margin:6px 0;font-family:Georgia,"Times New Roman",serif;font-size:10.5pt}
+.formula .lbl{font-family:system-ui,sans-serif;font-size:8pt;font-weight:700;letter-spacing:.8px;
+  text-transform:uppercase;color:var(--accent);display:block;margin-bottom:2px}
+ol.pasos{margin:4px 0 4px 0;padding-left:0;counter-reset:paso;list-style:none}
+ol.pasos li{counter-increment:paso;position:relative;padding-left:26px;margin:3px 0;font-size:9.8pt}
+ol.pasos li::before{content:counter(paso);position:absolute;left:0;top:1px;width:16px;height:16px;
+  border-radius:50%;background:var(--accent);color:#fff;font-size:8pt;font-weight:700;
+  display:flex;align-items:center;justify-content:center}
+.cond{background:var(--soft);border-radius:6px;padding:6px 10px;margin:6px 0;font-size:9.3pt}
+.cond b:first-child{color:var(--accent2)}
+.cond ul{margin:2px 0 0 16px}
+.cond li{margin:1.5px 0}
+.lect{font-size:9.3pt;color:var(--ink2);border-left:3px solid var(--line);padding-left:10px;margin:6px 0 2px;font-style:italic}
+
+table{width:100%;border-collapse:collapse;font-size:9pt;margin:6px 0}
+th{text-align:left;font-weight:700;color:var(--ink2);border-bottom:1.5px solid var(--ink);
+  padding:4px 8px;font-size:8.5pt;text-transform:uppercase;letter-spacing:.4px}
+td{border-bottom:1px solid var(--line);padding:4px 8px;vertical-align:top}
+td:first-child{font-weight:600}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+code{font-family:"SF Mono",Consolas,monospace;font-size:8.8pt;background:var(--soft);
+  border:1px solid var(--line);border-radius:3px;padding:0 4px}
+sub,sup{font-size:70%}
+
+/* bloques de gráficos */
+.gviz{border:1px solid var(--line);border-radius:8px;padding:10px 14px;margin:8px 0 12px;break-inside:avoid}
+.gviz h4{font-size:10.5pt;font-weight:700;margin:0 0 2px}
+.gviz .cuando{font-size:9pt;color:var(--ink2);margin-bottom:4px}
+.mini{font-size:8.6pt;color:var(--muted)}
+
+.check{margin:6px 0}
+.check li{margin:3px 0;font-size:9.8pt}
+ul{padding-left:18px}
+
+footer{margin-top:20px;padding-top:8px;border-top:1px solid var(--line);
+  font-size:8.5pt;color:var(--muted);display:flex;justify-content:space-between}
+.pb{break-before:page}
+</style>
+</head>
+<body>
+<div class="doc">
+
+<!-- ═══════════ PORTADA ═══════════ -->
+<div class="cover">
+  <div class="kicker">Manual metodológico · documento de trabajo</div>
+  <h1>Construcción de métricas, indicadores y gráficos</h1>
+  <div class="sub">Tablero de mortalidad y enfermedades no transmisibles — El Salvador (ejercicio con datos simulados)</div>
+  <div class="meta">Elaboración: Daniel Cruz · 7 de agosto de 2026 · Acompaña al archivo <code>el-salvador.html</code> y a su versión impresa <code>tablero-el-salvador.pdf</code></div>
+  <div class="aviso">⚠ Los datos del tablero son <b>100 % simulados</b> con un modelo determinista y no representan estadísticas oficiales de El Salvador ni del MINSAL. Este manual documenta el <b>método</b>: los mismos pasos aplican tal cual con datos reales.</div>
+</div>
+
+<p class="lead">Este documento responde tres preguntas para cada pieza del tablero: <b>qué se calcula</b> (definición y fórmula), <b>cómo se calcula</b> (paso a paso reproducible) y <b>bajo qué condiciones es válido</b> (requisitos de datos, umbrales y errores comunes). Se organiza en cuatro partes: preparación de los datos, indicadores, gráficos y condiciones transversales de diseño.</p>
+
+<!-- ═══════════ PARTE I ═══════════ -->
+<h2><span class="n">Parte I.</span> Preparación de los datos</h2>
+
+<h3><span class="n">1.1</span> Insumos mínimos</h3>
+<table>
+  <tr><th>Insumo</th><th>Variables clave</th><th>Fuente real equivalente (El Salvador)</th></tr>
+  <tr><td>Microdatos de defunciones</td><td>año, mes, departamento, sexo, edad, causa básica (CIE-10)</td><td>SIMMOW / MINSAL; certificado de defunción</td></tr>
+  <tr><td>Población por edad, sexo y departamento</td><td>estimaciones anuales por grupo quinquenal</td><td>Censos y proyecciones ONEC (ex DIGESTYC)</td></tr>
+  <tr><td>Nacidos vivos</td><td>año, departamento, edad materna</td><td>Registro civil / SIMMOW módulo de nacimientos</td></tr>
+  <tr><td>Casos notificados (vigilancia)</td><td>semana epidemiológica, evento, departamento</td><td>VIGEPES / boletines epidemiológicos</td></tr>
+  <tr><td>Prevalencia de crónicas</td><td>condición, edad, sexo; diseño muestral</td><td>Encuestas tipo ENECA-ELS / historia clínica electrónica</td></tr>
+  <tr><td>Población estándar</td><td>pesos por grupo de edad</td><td>Población estándar mundial OMS 2000–2025</td></tr>
+</table>
+<p class="mini">Códigos CIE-10 usados para agrupar causas: cardiovasculares I00–I99 · tumores malignos C00–C97 · diabetes E10–E14 · respiratorias crónicas J40–J47 · enfermedad renal crónica N18 · dengue A90–A91 · causas maternas O00–O99 · causas externas V01–Y89 · mal definidas R00–R99.</p>
+
+<h3><span class="n">1.2</span> Limpieza y condiciones de calidad — paso a paso</h3>
+<ol class="pasos">
+  <li>Verificar la <b>completitud</b> del registro: defunciones captadas ÷ defunciones esperadas (método demográfico o comparación intercensal). Condición: ≥ 90 % para publicar sin ajuste; documentar el porcentaje siempre.</li>
+  <li>Cuantificar <b>causas mal definidas</b> (R00–R99): el umbral OPS es &lt; 10 %. Si un territorio lo duplica, sus tasas por causa específica no son comparables — márquelo en el tablero, no lo esconda.</li>
+  <li>Tratar <b>edades faltantes</b> (imputar proporcionalmente o categoría "ignorada" si &lt; 2 %) y validar rangos (edad 0–120, sexo binario registral, códigos territoriales vigentes).</li>
+  <li>Confirmar la <b>consistencia numerador–denominador</b>: mismas fronteras territoriales y el mismo año calendario en defunciones y población.</li>
+  <li>Registrar el <b>rezago de notificación</b> (fecha de ocurrencia vs. fecha de registro): define hasta qué semana/mes el dato es interpretable.</li>
+  <li><b>Agregar</b> el microdato al cubo <code>año × departamento × sexo × grupo de edad × causa</code> con 19 grupos de edad: &lt;1, 1–4 y quinquenales hasta 85+. Todos los indicadores del tablero se derivan de este cubo.</li>
+</ol>
+
+<!-- ═══════════ PARTE II ═══════════ -->
+<h2><span class="n">Parte II.</span> Indicadores, uno por uno</h2>
+<p class="lead">Formato fijo: definición → fórmula → paso a paso → condiciones de validez → lectura en el tablero (valores simulados de 2025).</p>
+
+<h3><span class="n">2.1</span> Defunciones totales y tasa bruta de mortalidad</h3>
+<div class="bloque">
+  <div class="formula"><span class="lbl">Fórmula</span>Tasa bruta = (defunciones del período ÷ población a mitad de período) × 100.000</div>
+  <ol class="pasos">
+    <li>Sumar todas las defunciones del año para el ámbito elegido (país o departamento, sexo).</li>
+    <li>Tomar la población a mitad de año (30 de junio) del mismo ámbito como denominador.</li>
+    <li>Dividir y multiplicar por 100.000 (o por 1.000, declarando siempre la base).</li>
+  </ol>
+  <div class="cond"><b>Condiciones.</b>
+    <ul>
+      <li>La tasa bruta <b>no se usa para comparar</b> territorios ni años con estructuras de edad distintas: está confundida por el envejecimiento (ver 2.3).</li>
+      <li>Útil como magnitud absoluta (planificación de servicios, camas, forenses).</li>
+    </ul></div>
+  <p class="lect">En el tablero 2025: 51.033 defunciones; tasa bruta 796,5 por 100.000 — y subiendo, mientras la ajustada baja: esa tijera es la sección 5.</p>
+</div>
+
+<h3><span class="n">2.2</span> Tasa ajustada por edad (estandarización directa)</h3>
+<div class="bloque">
+  <div class="formula"><span class="lbl">Fórmula</span>Tasa ajustada = Σ<sub>i</sub> ( m<sub>i</sub> × w<sub>i</sub> ) × 100.000, donde m<sub>i</sub> = tasa específica del grupo i y w<sub>i</sub> = peso del grupo i en la población estándar OMS (Σ w<sub>i</sub> = 1)</div>
+  <ol class="pasos">
+    <li>Calcular la tasa específica de cada grupo de edad: m<sub>i</sub> = defunciones<sub>i</sub> ÷ población<sub>i</sub>.</li>
+    <li>Tomar los pesos de la población estándar OMS para los mismos 19 grupos y normalizarlos para que sumen 1.</li>
+    <li>Multiplicar cada m<sub>i</sub> por su peso w<sub>i</sub> y sumar.</li>
+    <li>Escalar por 100.000. El resultado es la tasa que tendría el territorio <i>si su pirámide fuera la estándar</i>.</li>
+  </ol>
+  <table>
+    <tr><th>Grupo</th><th class="num">Peso OMS %</th><th>Grupo</th><th class="num">Peso OMS %</th><th>Grupo</th><th class="num">Peso OMS %</th><th>Grupo</th><th class="num">Peso OMS %</th></tr>
+    <tr><td>&lt;1</td><td class="num">1,77</td><td>20–24</td><td class="num">8,22</td><td>45–49</td><td class="num">6,04</td><td>70–74</td><td class="num">2,21</td></tr>
+    <tr><td>1–4</td><td class="num">7,09</td><td>25–29</td><td class="num">7,93</td><td>50–54</td><td class="num">5,37</td><td>75–79</td><td class="num">1,52</td></tr>
+    <tr><td>5–9</td><td class="num">8,69</td><td>30–34</td><td class="num">7,61</td><td>55–59</td><td class="num">4,55</td><td>80–84</td><td class="num">0,91</td></tr>
+    <tr><td>10–14</td><td class="num">8,60</td><td>35–39</td><td class="num">7,15</td><td>60–64</td><td class="num">3,72</td><td>85+</td><td class="num">0,63</td></tr>
+    <tr><td>15–19</td><td class="num">8,47</td><td>40–44</td><td class="num">6,59</td><td>65–69</td><td class="num">2,96</td><td></td><td class="num"></td></tr>
+  </table>
+  <div class="cond"><b>Condiciones.</b>
+    <ul>
+      <li>Los mismos grupos de edad en tasas y pesos; la población estándar se <b>declara siempre</b> (aquí: OMS mundial).</li>
+      <li>El nivel absoluto de la tasa ajustada es artificial: sirve para <b>comparar</b>, no para dimensionar servicios.</li>
+      <li>Con &lt; 20 defunciones en un grupo, la tasa específica es inestable: agrupar años o edades.</li>
+    </ul></div>
+  <p class="lect">2025: ajustada 641,0 vs. bruta 796,5 — el país simulado ya es más viejo que el estándar OMS y la brecha (155,5) es el precio del envejecimiento.</p>
+</div>
+
+<h3><span class="n">2.3</span> Esperanza de vida al nacer (tabla de vida abreviada)</h3>
+<div class="bloque">
+  <div class="formula"><span class="lbl">Cadena de fórmulas</span>
+    q<sub>x</sub> = n·m<sub>x</sub> ÷ [1 + n·(1−a<sub>x</sub>)·m<sub>x</sub>] &nbsp;→&nbsp; d<sub>x</sub> = l<sub>x</sub>·q<sub>x</sub> &nbsp;→&nbsp; L<sub>x</sub> = n·(l<sub>x</sub>−d<sub>x</sub>) + a<sub>x</sub>·n·d<sub>x</sub> &nbsp;→&nbsp; T<sub>x</sub> = Σ L<sub>j≥x</sub> &nbsp;→&nbsp; e<sub>0</sub> = T<sub>0</sub> ÷ l<sub>0</sub></div>
+  <ol class="pasos">
+    <li>Partir de las tasas específicas m<sub>x</sub> de los 19 grupos (paso 2.2.1).</li>
+    <li>Convertir cada m<sub>x</sub> en probabilidad de morir q<sub>x</sub> con la fórmula de arriba; a<sub>x</sub> es la fracción media del intervalo vivida por quienes mueren (0,3 en &lt;1 por la concentración neonatal; 0,5 en el resto). Tope: q<sub>x</sub> ≤ 1; el último grupo (85+) cierra con q = 1.</li>
+    <li>Construir la cohorte sintética: l<sub>0</sub> = 100.000; en cada grupo, d<sub>x</sub> = l<sub>x</sub>·q<sub>x</sub> muertes y l<sub>x+n</sub> = l<sub>x</sub> − d<sub>x</sub> sobrevivientes.</li>
+    <li>Calcular los años-persona vividos L<sub>x</sub>; el grupo abierto final usa L = l ÷ m.</li>
+    <li>Acumular T<sub>x</sub> de abajo hacia arriba y dividir: e<sub>0</sub> = T<sub>0</sub>/100.000.</li>
+  </ol>
+  <div class="cond"><b>Condiciones.</b>
+    <ul>
+      <li>Es un indicador <b>sintético del período</b>: "si un recién nacido viviera toda su vida con las tasas de este año". No predice la vida de nadie.</li>
+      <li>Sensible a la mortalidad infantil y a choques (la caída de 2020–21 es real en la serie, no un error).</li>
+      <li>En poblaciones pequeñas (un departamento chico), suavizar con trienios.</li>
+    </ul></div>
+  <p class="lect">2025: 75,1 años a nivel nacional; 73,9 al filtrar Usulután — el gradiente territorial en un solo número.</p>
+</div>
+
+<h3><span class="n">2.4</span> Razón de mortalidad materna (RMM) e intervalo de confianza</h3>
+<div class="bloque">
+  <div class="formula"><span class="lbl">Fórmula</span>RMM = (muertes maternas ÷ nacidos vivos) × 100.000 &nbsp;·&nbsp; IC 95 % ≈ RMM ± 1,96 × RMM ÷ √D &nbsp;(D = muertes maternas)</div>
+  <ol class="pasos">
+    <li>Contar muertes maternas: durante el embarazo o dentro de los 42 días posteriores, por causas relacionadas o agravadas por él (CIE-10 O00–O99), <b>excluyendo</b> accidentales o incidentales.</li>
+    <li>Tomar nacidos vivos del mismo año y ámbito como denominador.</li>
+    <li>Dividir, escalar por 100.000 y calcular el intervalo con la aproximación de Poisson.</li>
+    <li>Complementar con auditoría caso a caso (metodología RAMOS): con pocas muertes, cada expediente enseña más que la tasa.</li>
+  </ol>
+  <div class="cond"><b>Condiciones.</b>
+    <ul>
+      <li>Numerador frágil: exige búsqueda intencionada de casos (subregistro típico sin RAMOS).</li>
+      <li>Con D pequeño (aquí ~25/año) la RMM anual salta por azar: <b>graficar siempre con banda</b> y evitar leer "subió 8 %" entre años consecutivos.</li>
+      <li>Desagregación departamental: solo con trienios o como conteo absoluto.</li>
+    </ul></div>
+  <p class="lect">2025: RMM 29,6 (meta ODS &lt; 70 cumplida); 25 muertes, 28 % en adolescentes — por eso el enjambre de la sección 2 muestra casos, no promedios.</p>
+</div>
+
+<h3><span class="n">2.5</span> Probabilidad de morir entre 30 y 70 por ENT (ODS 3.4.1)</h3>
+<div class="bloque">
+  <div class="formula"><span class="lbl">Fórmula</span><sub>5</sub>q<sub>x</sub> = 5·m<sub>x</sub><sup>ENT</sup> ÷ (1 + 2,5·m<sub>x</sub><sup>ENT</sup>) para cada quinquenio 30–34 … 65–69 &nbsp;→&nbsp; <sub>40</sub>q<sub>30</sub> = 1 − Π (1 − <sub>5</sub>q<sub>x</sub>)</div>
+  <ol class="pasos">
+    <li>Filtrar defunciones de las <b>cuatro ENT del indicador</b>: cardiovasculares (I00–I99), cáncer (C00–C97), diabetes (E10–E14) y respiratorias crónicas (J40–J47). Ninguna otra causa entra.</li>
+    <li>Calcular m<sub>x</sub><sup>ENT</sup> por quinquenio de 30–34 a 65–69 (8 grupos).</li>
+    <li>Convertir cada tasa en probabilidad <sub>5</sub>q<sub>x</sub> y encadenar el producto de supervivencias.</li>
+    <li>Restar de 1: es la probabilidad de que una persona de 30 muera antes de los 70 por esas causas, sin otras causas competitivas.</li>
+  </ol>
+  <div class="cond"><b>Condiciones.</b>
+    <ul>
+      <li>Meta ODS 3.4: reducir un tercio a 2030 <b>frente a la línea base 2015</b> — la meta es relativa, no un número fijo.</li>
+      <li>Sensible a la calidad de la certificación de causa: con mal definidas &gt; 10 % el indicador pierde piso.</li>
+      <li>Se reporta por sexo además del total: la brecha H/M es parte del mensaje (ver mancuernas de la sección 1).</li>
+    </ul></div>
+  <p class="lect">2025: 14,6 % nacional (meta 2030: 10,8 %); hombres por encima de mujeres en los 14 departamentos.</p>
+</div>
+
+<h3><span class="n">2.6</span> Años de vida potencial perdidos (AVPP)</h3>
+<div class="bloque">
+  <div class="formula"><span class="lbl">Fórmula</span>AVPP = Σ<sub>x&lt;75</sub> d<sub>x</sub> × (75 − edad<sub>x</sub>), con edad<sub>x</sub> = punto medio del grupo</div>
+  <ol class="pasos">
+    <li>Fijar el límite de vida potencial (aquí 75 años; declararlo, pues cambia el resultado).</li>
+    <li>Para cada defunción antes de los 75, contar los años que faltaron hasta el límite.</li>
+    <li>Sumar. Para comparar territorios, dividir por población &lt; 75 y escalar por 100.000.</li>
+  </ol>
+  <div class="cond"><b>Condiciones.</b>
+    <ul>
+      <li>El AVPP pondera lo que mata <b>joven</b>: complementa (no sustituye) el conteo de muertes.</li>
+      <li>Comparaciones solo con el mismo límite y la misma estructura (o AVPP estandarizado).</li>
+    </ul></div>
+  <p class="lect">2025: 157.684 años perdidos por ENT antes de los 75 — el argumento presupuestario de la sección 1 en una cifra.</p>
+</div>
+
+<h3><span class="n">2.7</span> Incidencia (dengue, ERC, diabetes)</h3>
+<div class="bloque">
+  <div class="formula"><span class="lbl">Fórmula</span>Incidencia acumulada = (casos <b>nuevos</b> del período ÷ población en riesgo) × 100.000</div>
+  <ol class="pasos">
+    <li>Definir el caso (definición clínica/laboratorial estable en el tiempo) y el período (semana epidemiológica para dengue; año para ERC y diabetes).</li>
+    <li>Contar solo <b>casos nuevos</b>: primeras consultas o primer diagnóstico; excluir recaídas y controles.</li>
+    <li>Elegir el denominador correcto: población total para dengue; <b>población adulta (20+)</b> para ERC y diabetes.</li>
+    <li>Dividir y escalar. Para vigilancia, tabular por semana epidemiológica y territorio.</li>
+  </ol>
+  <div class="cond"><b>Condiciones.</b>
+    <ul>
+      <li>La incidencia mide <b>velocidad de aparición</b>: es el indicador de brotes y de programas de detección.</li>
+      <li>Un cambio de definición de caso o de acceso al diagnóstico simula epidemias: anotar cualquier cambio en la ficha.</li>
+      <li>Dengue notificado ≠ dengue real (subnotificación): las comparaciones válidas son en el tiempo, no contra otros países.</li>
+    </ul></div>
+  <p class="lect">2025: dengue 114,9 por 100.000 (año no epidémico); ERC 194 por 100.000 adultos a nivel nacional pero 383 en Usulután — la nefropatía del Bajo Lempa.</p>
+</div>
+
+<h3><span class="n">2.8</span> Prevalencia (hipertensión, diabetes, obesidad, ERC)</h3>
+<div class="bloque">
+  <div class="formula"><span class="lbl">Fórmula</span>Prevalencia puntual = (casos <b>existentes</b> en el momento t ÷ población en t) × 100</div>
+  <ol class="pasos">
+    <li>Obtener casos existentes de encuesta poblacional (medición directa: presión arterial, glucemia, IMC, creatinina) o de registros clínicos (solo diagnosticados — sesgo a la baja; declarar cuál se usa).</li>
+    <li>Calcular por <b>grupo de edad y sexo</b>: la prevalencia de crónicas siempre sube con la edad y agregarla sin verla por edad esconde el patrón.</li>
+    <li>Agregar al total adulto ponderando por la estructura etaria real del año.</li>
+    <li>Si se comparan años o territorios, <b>estandarizar por edad</b> igual que en 2.2 — si la población envejece, la prevalencia cruda sube sola.</li>
+  </ol>
+  <div class="cond"><b>Condiciones.</b>
+    <ul>
+      <li>Prevalencia mide <b>carga instalada</b> (a quién atender); incidencia mide velocidad. Una condición crónica de larga duración puede tener incidencia baja y prevalencia enorme.</li>
+      <li>De encuesta: reportar diseño muestral e IC; de registro: reportar cobertura del sistema.</li>
+    </ul></div>
+  <p class="lect">2025 (adultos 20+): hipertensión 29,4 %, obesidad 30,1 %, diabetes 10,9 %, ERC 4,9 % — y la ERC sube a 13,1 % al filtrar hombres: el sello de la nefropatía no tradicional.</p>
+</div>
+
+<h3><span class="n">2.9</span> Corredor endémico</h3>
+<div class="bloque">
+  <div class="formula"><span class="lbl">Regla</span>Para cada semana s: ordenar los casos de los años de referencia y tomar Q1, mediana y Q3 → zonas: éxito (&lt; Q1) · seguridad (Q1–mediana) · alerta (mediana–Q3) · epidemia (&gt; Q3)</div>
+  <ol class="pasos">
+    <li>Elegir 5–8 años de referencia <b>excluyendo los epidémicos</b> (aquí: 2015–2018, 2020–2021, 2023 y 2025; fuera 2014, 2019, 2022 y 2024).</li>
+    <li>Tabular casos por semana epidemiológica en cada año de referencia.</li>
+    <li>Calcular por semana los tres cuartiles: son las fronteras de las cuatro zonas.</li>
+    <li>Superponer la curva del año en curso y leer la zona en la que cae cada semana.</li>
+  </ol>
+  <div class="cond"><b>Condiciones.</b>
+    <ul>
+      <li>Incluir un año epidémico en la referencia infla las bandas y <b>ciega la alerta</b> — es el error clásico.</li>
+      <li>Misma definición de caso y de semana epidemiológica en todos los años.</li>
+      <li>Tres semanas seguidas en zona de alerta/epidemia activan respuesta, no una semana aislada (el ruido existe).</li>
+    </ul></div>
+  <p class="lect">2026 a semana 31: la curva viaja en alerta y toca epidemia en el pico — temporada alta inusual sin ser todavía una epidemia declarada.</p>
+</div>
+
+<h3><span class="n">2.10</span> Proyecciones de mortalidad (2026–2035)</h3>
+<div class="bloque">
+  <div class="formula"><span class="lbl">Componentes</span>Defunciones<sub>t</sub> = Σ<sub>edad,sexo</sub> población proyectada<sub>t</sub> × tasa proyectada<sub>t</sub> &nbsp;·&nbsp; banda ≈ ±1,5 %·√(t−2025) (80 %) y ±2,5 %·√(t−2025) (95 %)</div>
+  <ol class="pasos">
+    <li>Proyectar la <b>población</b> por edad y sexo (crecimiento decreciente + envejecimiento de la estructura; con datos reales: proyecciones oficiales por componentes).</li>
+    <li>Proyectar las <b>tasas por edad</b> extendiendo la mejora observada (aquí: continuación del ritmo histórico; con datos reales: Lee-Carter o log-lineal por edad).</li>
+    <li>Definir <b>escenarios</b> como supuestos sobre el ritmo de mejora: base (continúa), intervención ENT (mejora acelerada por prevención y tratamiento), estancamiento (la mejora se frena).</li>
+    <li>Multiplicar población × tasas y sumar; añadir bandas de incertidumbre que <b>crecen con el horizonte</b> (√t).</li>
+    <li>Validar hacia atrás (backtesting): proyectar 2015→2019 con el método y medir el error antes de creer el 2035.</li>
+  </ol>
+  <div class="cond"><b>Condiciones.</b>
+    <ul>
+      <li>Una proyección es un <b>si-entonces</b>, no una promesa: los supuestos se publican junto al gráfico.</li>
+      <li>Horizonte corto (≤ 10 años) para tendencias; los choques (pandemias) no son proyectables.</li>
+      <li>El abanico es parte del dato: una línea sin banda comunica certeza falsa.</li>
+    </ul></div>
+  <p class="lect">Base 2035: 52.705 defunciones (+3 % vs. 2025) con esperanza de vida 77,0 — suben las muertes <i>aunque</i> baje el riesgo: el envejecimiento pesa más. La intervención ENT ahorraría ~4.800 muertes en 2035.</p>
+</div>
+
+<!-- ═══════════ PARTE III ═══════════ -->
+<h2><span class="n">Parte III.</span> Construcción de los gráficos</h2>
+<p class="lead">Cada gráfico del tablero, con su porqué, sus datos de entrada y su receta. Las condiciones de diseño transversales (color, ejes, accesibilidad) están en la Parte IV y aplican a todos.</p>
+
+<div class="gviz">
+  <h4>3.1 Tarjeta KPI (indicador con contexto)</h4>
+  <div class="cuando"><b>Cuándo:</b> una cifra de cabecera que debe leerse en 3 segundos con su tendencia y su meta. <b>Entrada:</b> valor actual, valor del año previo, serie de 14 años, meta (si existe).</div>
+  <ol class="pasos">
+    <li>Componer cuatro capas fijas: etiqueta (qué es) → valor grande con unidad → delta vs. año previo → chip de semáforo contra meta.</li>
+    <li>Colorear el delta por <b>significado</b>, no por dirección: en mortalidad, bajar es verde; en esperanza de vida, subir es verde.</li>
+    <li>Añadir una sparkline de ~14 puntos en gris con solo el último punto acentuado: contexto sin competir con el valor.</li>
+    <li>El chip de meta usa la paleta de estado (verde/ámbar/rojo) siempre acompañado de texto e icono (✓/!): nunca color solo.</li>
+  </ol>
+</div>
+
+<div class="gviz">
+  <h4>3.2 Líneas de tendencia con banda (RMM; bruta vs. ajustada)</h4>
+  <div class="cuando"><b>Cuándo:</b> evolución en el tiempo de 1–4 series comparables en la misma unidad. <b>Entrada:</b> serie(s) anuales; banda de incertidumbre opcional; línea de meta opcional.</div>
+  <ol class="pasos">
+    <li>Un solo eje Y desde cero (tasas): dos medidas de unidad distinta jamás comparten gráfico (regla de un eje).</li>
+    <li>Dibujar primero la banda (polígono al 12–15 % de opacidad), luego la línea de 2 px encima.</li>
+    <li>Meta o umbral como línea discontinua gris con rótulo pequeño ("meta ODS 3.1").</li>
+    <li>Etiquetar cada serie <b>al final de su línea</b> (con resolución de colisiones) además de la leyenda.</li>
+    <li>Interacción: crosshair vertical que imanta a la X más cercana y tooltip con todas las series de ese año.</li>
+    <li>Anotar los eventos que explican quiebres (COVID 2020) discretamente dentro del gráfico.</li>
+  </ol>
+</div>
+
+<div class="gviz">
+  <h4>3.3 Pequeños múltiplos (las 4 ENT, una por panel)</h4>
+  <div class="cuando"><b>Cuándo:</b> comparar la <i>forma</i> de varias series sin enredarlas en un solo gráfico. <b>Entrada:</b> una serie por categoría, misma unidad.</div>
+  <ol class="pasos">
+    <li>Un panel por categoría en rejilla 2×2, cada uno con su título.</li>
+    <li><b>Misma escala Y en todos</b> — es la condición que hace honesta la comparación (si un panel necesita otra escala, no son múltiplos: son gráficos distintos).</li>
+    <li>Una serie por panel = un solo color para todos (la identidad la da el título del panel, no el color).</li>
+    <li>Área al 10 % bajo la línea para dar peso visual; valor final rotulado en cada panel.</li>
+  </ol>
+</div>
+
+<div class="gviz">
+  <h4>3.4 Mancuernas / dumbbell (brecha H–M; bruta → ajustada)</h4>
+  <div class="cuando"><b>Cuándo:</b> dos valores por categoría cuya <i>distancia</i> es el mensaje (brecha entre sexos; efecto del ajuste). <b>Entrada:</b> pares (a, b) por departamento.</div>
+  <ol class="pasos">
+    <li>Una fila por categoría, ordenada por el valor que manda (no alfabético: el orden es información).</li>
+    <li>Dos puntos por fila (colores fijos por entidad: mujeres naranja, hombres azul) unidos por una línea gris fina.</li>
+    <li>Si hay dirección conceptual (bruta → ajustada), añadir punta de flecha hacia el destino.</li>
+    <li>Tooltip con ambos valores y la diferencia; tabla gemela con las tres columnas.</li>
+  </ol>
+</div>
+
+<div class="gviz">
+  <h4>3.5 Enjambre de puntos (cada punto, una muerte materna)</h4>
+  <div class="cuando"><b>Cuándo:</b> el numerador es tan pequeño que el promedio esconde más de lo que muestra (~25 casos/año). <b>Entrada:</b> registros individuales: mes, edad, causa, territorio.</div>
+  <ol class="pasos">
+    <li>Ejes con significado: X = mes del año, Y = edad de la mujer. Nada de posiciones decorativas.</li>
+    <li>Un punto por caso (r ≈ 5 px) con anillo del color del fondo para que no se fundan al solaparse.</li>
+    <li>Color por grupo de causa con máximo 3 colores + gris "otras" (límite de distinguibilidad en puntos dispersos).</li>
+    <li>Jitter determinista pequeño (semilla fija) para separar empates sin mentir la posición.</li>
+    <li>Tooltip por punto (edad, causa, departamento) y una lectura escrita debajo (aquí: % adolescentes).</li>
+    <li>Condición ética: son personas — el tono del texto acompaña ("cada caso amerita auditoría"), y con datos reales se protege la identificabilidad (sin fechas exactas ni municipios pequeños).</li>
+  </ol>
+</div>
+
+<div class="gviz">
+  <h4>3.6 Heatmap semana × año (dengue 2010–2025)</h4>
+  <div class="cuando"><b>Cuándo:</b> 800+ valores con doble patrón (estacionalidad dentro del año + años anómalos entre años). <b>Entrada:</b> casos por semana epidemiológica y año.</div>
+  <ol class="pasos">
+    <li>Rejilla: columnas = semanas 1–52, filas = años (el ojo lee estacionalidad en horizontal y epidemias en vertical).</li>
+    <li>Rampa secuencial de <b>un solo matiz</b> (aquí naranja, para no chocar con el azul del resto del tablero). Nunca arcoíris.</li>
+    <li>Escalar el color con raíz cuadrada (o log) del valor: sin eso, los años epidémicos aplastan la temporada normal.</li>
+    <li>Leyenda de escala con mínimo y máximo reales; tooltip por celda (año, semana, casos).</li>
+    <li>Tabla gemela resumida por año (total, incidencia, ¿epidémico?).</li>
+  </ol>
+</div>
+
+<div class="gviz">
+  <h4>3.7 Corredor endémico (gráfico de zonas)</h4>
+  <div class="cuando"><b>Cuándo:</b> vigilancia del año en curso contra la historia (indicador 2.9). <b>Entrada:</b> Q1/mediana/Q3 semanales + curva del año.</div>
+  <ol class="pasos">
+    <li>Apilar las cuatro zonas como áreas de color suave (verde éxito → rojo epidemia, 4–13 % de opacidad) con etiqueta de zona al margen derecho.</li>
+    <li>Dibujar la mediana histórica como línea fina gris y el año en curso como línea negra de 2 px — el protagonista.</li>
+    <li>Terminar la curva actual con punto en la última semana con dato (nada de extenderla).</li>
+    <li>Tooltip que diga la <b>zona</b> además del número ("semana 28: 305 casos, zona de epidemia").</li>
+  </ol>
+</div>
+
+<div class="gviz">
+  <h4>3.8 Mapa de mosaico (tile grid map)</h4>
+  <div class="cuando"><b>Cuándo:</b> comparar los 14 departamentos sin que el área geográfica distorsione (en un coroplético, Chalatenango dominaría por tamaño y San Salvador desaparecería con su cuarto de país). <b>Entrada:</b> un valor por departamento.</div>
+  <ol class="pasos">
+    <li>Asignar a cada departamento una celda igual en una rejilla que respete la vecindad aproximada (aquí 3×7, oeste→este).</li>
+    <li>Colorear con rampa secuencial azul del mínimo al máximo <b>del año mostrado</b>, con leyenda de extremos.</li>
+    <li>Elegir la tinta del texto (blanca/negra) por luminancia del relleno de cada celda.</li>
+    <li>Celda = botón: clic filtra todo el tablero (drill-down); tooltip con valor y contexto.</li>
+    <li>Condición: el mosaico es esquemático — se declara en el subtítulo para no pasar por mapa literal.</li>
+  </ol>
+</div>
+
+<div class="gviz">
+  <h4>3.9 Matriz de 100 puntos (prevalencia)</h4>
+  <div class="cuando"><b>Cuándo:</b> comunicar proporciones a audiencia no técnica: "de cada 100 adultos, 29 viven con hipertensión" se entiende mejor que 29,4 %. <b>Entrada:</b> prevalencia agregada por condición.</div>
+  <ol class="pasos">
+    <li>Rejilla 10×10 por condición; rellenar round(prevalencia) puntos con el color de la condición y dejar el resto en gris claro.</li>
+    <li>Acompañar cada matriz con el valor exacto grande y el delta vs. 2015 (la matriz redondea; el número no).</li>
+    <li>Colores por condición fijos en toda la sección (los mismos en las curvas por edad).</li>
+    <li>Condición: útil de 1 % a ~85 %; fuera de ese rango el punto único (o el hueco único) se pierde.</li>
+  </ol>
+</div>
+
+<div class="gviz">
+  <h4>3.10 Abanico de proyecciones (fan chart)</h4>
+  <div class="cuando"><b>Cuándo:</b> comunicar futuro con la incertidumbre a la vista (indicador 2.10). <b>Entrada:</b> histórico + escenarios + bandas 80/95 %.</div>
+  <ol class="pasos">
+    <li>Histórico como línea sólida; <b>todo lo proyectado, discontinuo</b> — la convención que separa dato de supuesto.</li>
+    <li>Anclar los tres escenarios al último punto observado (2025) para que partan del mismo lugar.</li>
+    <li>Bandas anidadas (95 % más tenue, 80 % encima) solo alrededor del escenario base.</li>
+    <li>Etiquetar los escenarios al final de cada línea; leyenda con los cuatro elementos.</li>
+    <li>Nota interpretativa debajo: qué supuesto mueve cada curva.</li>
+  </ol>
+</div>
+
+<div class="gviz">
+  <h4>3.11 Pirámide superpuesta (población 2025 vs. 2035)</h4>
+  <div class="cuando"><b>Cuándo:</b> mostrar el cambio de estructura que explica las proyecciones. <b>Entrada:</b> población por grupo de edad y sexo, hoy y proyectada.</div>
+  <ol class="pasos">
+    <li>Pirámide clásica: hombres a la izquierda, mujeres a la derecha, edades de abajo (&lt;1) hacia arriba (85+).</li>
+    <li>El año actual como barras llenas (azul/naranja); la proyección como <b>contorno vacío</b> encima — dos momentos en un solo gráfico sin apilar ni animar.</li>
+    <li>Donde el contorno sobresale de la barra, la población crece (60+); donde queda por dentro, se encoge (base joven).</li>
+    <li>Tooltip por fila con los cuatro valores (H/M × 2025/2035).</li>
+  </ol>
+</div>
+
+<!-- ═══════════ PARTE IV ═══════════ -->
+<h2><span class="n">Parte IV.</span> Condiciones transversales de diseño</h2>
+<p class="lead">Reglas que aplican a todos los gráficos del tablero. Funcionan como checklist de revisión antes de publicar.</p>
+<ul class="check">
+  <li><b>Un solo eje Y.</b> Nunca dos escalas en un gráfico: la alineación de dos ejes es arbitraria e inventa correlaciones. Dos medidas → dos gráficos o índice común.</li>
+  <li><b>El color pertenece a la entidad, no al orden.</b> Hombres es azul y mujeres naranja en todo el tablero; filtrar no repinta a los sobrevivientes.</li>
+  <li><b>Paleta validada para daltonismo</b> en los pares adyacentes (protán/deután/tritán), con máximo 3 colores categóricos en puntos dispersos (el resto se agrupa en "otras").</li>
+  <li><b>Secuencial = un matiz, claro→oscuro</b> (azul para mapas y Lexis; naranja para el segundo contexto). Diverging solo con punto medio neutro. Jamás arcoíris.</li>
+  <li><b>Los colores de estado (verde/ámbar/rojo) se reservan para semáforos</b> y van siempre con icono y texto — nunca significado por color solo.</li>
+  <li><b>El texto nunca viste el color del dato:</b> etiquetas y valores en tinta; la identidad la da una marca de color al lado. Excepción: texto dentro de celdas coloreadas, con tinta elegida por luminancia.</li>
+  <li><b>Todo valor es alcanzable sin tooltip:</b> cada gráfico tiene su tabla gemela (botón "⊞ Tabla") y los extremos van rotulados directamente.</li>
+  <li><b>Interacción estándar:</b> crosshair en series, tooltip por marca en barras/celdas/puntos, zona de impacto mayor que la marca; los filtros viven en una sola fila arriba y gobiernan todo lo de abajo.</li>
+  <li><b>Fondo claro por defecto</b>, tarjetas blancas y rejillas finas: máxima legibilidad en proyector e impresión. El modo oscuro es opcional y manual.</li>
+  <li><b>Todo en español:</b> títulos, unidades, tooltips, tablas y notas; formato numérico español (12.345,6).</li>
+  <li><b>Los datos simulados se rotulan tres veces</b> (insignia de cabecera, ficha metodológica y pie): la honestidad del dato es parte del diseño.</li>
+  <li><b>Cada gráfico lleva su lectura:</b> una línea de "¿y esto qué significa?" bajo el título o como nota — el tablero opina, no solo muestra.</li>
+</ul>
+
+<h3>Reproducibilidad</h3>
+<p>El tablero es un único archivo <code>el-salvador.html</code> sin dependencias, organizado en seis bloques de código comentados: A utilidades · B modelo de datos (simulación) · C métricas epidemiológicas · D motor de gráficos SVG/canvas · E renderizado por sección · F filtros y controlador. Para operar con datos reales se sustituye únicamente el bloque B por lecturas de un JSON agregado con la forma <code>{año, departamento, sexo, grupo_edad, causa, defunciones}</code> más las tablas de población, nacimientos, casos y prevalencias; los bloques C–F no cambian, porque las métricas y los gráficos solo conocen esa interfaz.</p>
+
+<footer>
+  <span>Manual metodológico · Tablero de mortalidad y ENT — El Salvador (datos simulados)</span>
+  <span>Daniel Cruz · agosto de 2026</span>
+</footer>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,1515 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tablero de mortalidad y ENT — El Salvador (simulación)</title>
+<!--
+  ═══════════════════════════════════════════════════════════════════════════
+  TABLERO DE MORTALIDAD Y ENFERMEDADES NO TRANSMISIBLES — EL SALVADOR
+  ═══════════════════════════════════════════════════════════════════════════
+  ⚠ DATOS 100% SIMULADOS. Ejercicio de portafolio de Daniel Cruz (con Claude).
+  Los 14 departamentos y los patrones epidemiológicos son verosímiles
+  (ERC del Bajo Lempa, dengue estacional, caída de homicidios post-2019,
+  choque COVID 2020-21), pero NINGUNA cifra es oficial ni real.
+  No representa al MINSAL ni a ninguna institución.
+
+  Archivo autocontenido: sin CDN, sin dependencias, funciona sin internet.
+
+  SECCIONES: Panorama · 1 Mortalidad prematura por ENT · 2 Mortalidad materna
+  · 3 Incidencia · 4 Prevalencia · 5 Tasa ajustada por edad · 6 Proyecciones.
+
+  ARQUITECTURA DEL JS (al final del archivo):
+    A utilidades → B modelo que simula los datos → C métricas epidemiológicas
+    → D motor de gráficos SVG/canvas → E renderizado por sección → F filtros.
+  Para conectar datos reales basta reemplazar el bloque B por lecturas de JSON.
+  ═══════════════════════════════════════════════════════════════════════════
+-->
+<style>
+/* ── TOKENS ──────────────────────────────────────────────────────────────
+   Fondo claro por defecto (petición de Daniel: máxima legibilidad).
+   El modo oscuro existe solo con el botón de tema, nunca automático. */
+:root{
+  color-scheme: light;
+  --page:#eef2f7;              /* gris azulado muy claro: las tarjetas blancas resaltan */
+  --surface:#ffffff;
+  --ink:#101418; --ink2:#485058; --muted:#8a919a;
+  --grid:#e4e8ee; --axis:#c6ccd4; --border:rgba(16,20,24,.10);
+  --s1:#2a78d6; --s2:#eb6834; --s3:#1baf7a; --s4:#eda100;   /* serie categórica validada */
+  --demph:#c4c9d1;
+  --good:#0ca30c; --warn:#fab219; --serious:#ec835a; --crit:#d03b3b;
+  --delta-good:#006300; --delta-bad:#d03b3b;
+  --chip-good-bg:#e2f4e2; --chip-warn-bg:#fcf2d9; --chip-serious-bg:#fdeae2; --chip-crit-bg:#fae2e2;
+}
+:root[data-theme="dark"]{
+  color-scheme: dark;
+  --page:#0d0f12; --surface:#1a1d21;
+  --ink:#ffffff; --ink2:#c3c7cd; --muted:#8a919a;
+  --grid:#2b2f34; --axis:#3a3f45; --border:rgba(255,255,255,.10);
+  --s1:#3987e5; --s2:#d95926; --s3:#199e70; --s4:#c98500;
+  --demph:#464b52;
+  --delta-good:#0ca30c;
+  --chip-good-bg:#12300f; --chip-warn-bg:#3a2c05; --chip-serious-bg:#3c1d0e; --chip-crit-bg:#3a0f0f;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--page);color:var(--ink);line-height:1.5;font-size:14px}
+.wrap{max-width:1280px;margin:0 auto;padding:20px 24px 48px}
+
+header.top{display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px}
+header.top h1{font-size:22px;font-weight:650;letter-spacing:-.2px}
+header.top .sub{color:var(--ink2);font-size:13px;margin-top:2px}
+.sim-badge{display:inline-flex;align-items:center;gap:6px;background:var(--chip-warn-bg);color:var(--ink);
+  border:1px solid var(--border);border-radius:99px;padding:3px 12px;font-size:12px;font-weight:600}
+.sim-badge::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--warn)}
+button.ghost{background:var(--surface);border:1px solid var(--border);color:var(--ink2);border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer}
+button.ghost:hover{color:var(--ink);border-color:var(--axis)}
+
+/* navegación de secciones, pegajosa bajo el borde superior */
+nav.secnav{position:sticky;top:0;z-index:20;background:var(--page);padding:10px 0 8px;margin:8px 0 4px;
+  display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--grid)}
+nav.secnav a{font-size:12px;font-weight:600;color:var(--ink2);text-decoration:none;background:var(--surface);
+  border:1px solid var(--border);border-radius:99px;padding:4px 12px}
+nav.secnav a:hover{color:var(--s1);border-color:var(--s1)}
+
+.filters{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;background:var(--surface);
+  border:1px solid var(--border);border-radius:12px;padding:12px 16px;margin:12px 0 20px}
+.fgroup{display:flex;flex-direction:column;gap:3px}
+.fgroup label{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px}
+.fgroup select{background:var(--page);color:var(--ink);border:1px solid var(--border);border-radius:8px;padding:6px 10px;font-size:13px;min-width:130px}
+.f-note{margin-left:auto;font-size:12px;color:var(--muted);align-self:center;max-width:340px}
+
+.nivel{margin:34px 0 12px;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;scroll-margin-top:56px}
+.nivel .tag{font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:var(--s1);
+  border:1px solid var(--border);border-radius:6px;padding:2px 8px;background:var(--surface)}
+.nivel h2{font-size:17px;font-weight:600}
+.nivel .q{color:var(--muted);font-size:13px}
+
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:14px}
+.kpi{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px 16px 12px}
+.kpi .lbl{font-size:12px;color:var(--ink2)}
+.kpi .val{font-size:27px;font-weight:650;margin:2px 0 0;letter-spacing:-.3px}
+.kpi .val small{font-size:13px;font-weight:500;color:var(--muted);margin-left:2px}
+.kpi .delta{font-size:12px;font-weight:600;margin-top:1px}
+.kpi .delta.gg{color:var(--delta-good)} .kpi .delta.bb{color:var(--delta-bad)}
+.kpi .delta span{color:var(--muted);font-weight:400}
+.kpi .spark{margin-top:6px;display:block}
+.chip{display:inline-flex;align-items:center;gap:5px;border-radius:99px;padding:1px 9px;font-size:11px;font-weight:650;margin-top:7px}
+.chip.good{background:var(--chip-good-bg);color:var(--delta-good)}
+.chip.warn{background:var(--chip-warn-bg);color:var(--ink)}
+.chip.serious{background:var(--chip-serious-bg);color:var(--ink)}
+.chip.crit{background:var(--chip-crit-bg);color:var(--crit)}
+
+.row2{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:12px;margin-bottom:12px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:16px 18px 12px;min-width:0}
+.card h3{font-size:14px;font-weight:600}
+.card .csub{font-size:12px;color:var(--muted);margin:1px 0 10px}
+.card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.tbtn{background:none;border:1px solid var(--border);border-radius:6px;color:var(--muted);font-size:11px;padding:2px 8px;cursor:pointer;white-space:nowrap}
+.tbtn:hover{color:var(--ink)}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--ink2);margin:0 0 6px}
+.legend .li{display:inline-flex;align-items:center;gap:6px}
+.lk{width:14px;height:3px;border-radius:2px;display:inline-block}
+.lsw{width:10px;height:10px;border-radius:3px;display:inline-block}
+figure{margin:0}
+figure svg{display:block;width:100%;height:auto}
+.insight{font-size:12.5px;color:var(--ink2);border-left:3px solid var(--s1);padding:2px 0 2px 10px;margin-top:10px}
+
+.tblview{max-height:280px;overflow:auto;margin-top:4px}
+table.mini{width:100%;border-collapse:collapse;font-size:12px}
+table.mini th{position:sticky;top:0;background:var(--surface);text-align:left;color:var(--muted);font-weight:600;padding:5px 8px;border-bottom:1px solid var(--axis)}
+table.mini td{padding:4px 8px;border-bottom:1px solid var(--grid);font-variant-numeric:tabular-nums}
+table.mini td.num{text-align:right}
+
+/* mapa de mosaico de El Salvador: 3 filas × 7 columnas, oeste→este */
+.mapgrid{display:grid;grid-template-columns:repeat(7,1fr);gap:5px}
+.tile{border-radius:7px;padding:6px 7px;min-height:52px;cursor:pointer;border:2px solid transparent;
+  display:flex;flex-direction:column;justify-content:space-between}
+.tile:hover{filter:brightness(1.06)}
+.tile.sel{border-color:var(--ink)}
+.tile .ab{font-size:10.5px;font-weight:700;letter-spacing:.3px}
+.tile .tv{font-size:12.5px;font-weight:650;font-variant-numeric:tabular-nums}
+.tile.blank{visibility:hidden;cursor:default}
+.scaleleg{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:11px;color:var(--muted)}
+.scaleleg .bar{height:10px;border-radius:5px;flex:1;max-width:220px}
+
+/* matrices de puntos de prevalencia ("de cada 100 adultos…") */
+.arrays{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+.array{background:var(--page);border:1px solid var(--border);border-radius:10px;padding:12px}
+.array .an{font-size:12.5px;font-weight:600}
+.array .ap{font-size:26px;font-weight:700;letter-spacing:-.3px;margin:2px 0 8px}
+.array .ap small{font-size:12px;color:var(--muted);font-weight:500}
+.array .ad{font-size:11.5px;font-weight:600;margin-top:6px}
+.array .ad span{color:var(--muted);font-weight:400}
+.dotgrid{display:grid;grid-template-columns:repeat(10,1fr);gap:3px}
+.dotgrid i{display:block;aspect-ratio:1;border-radius:50%;background:var(--demph);opacity:.45}
+.dotgrid i.on{opacity:1}
+
+details.ficha{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px 18px;margin-top:14px}
+details.ficha summary{cursor:pointer;font-weight:600;font-size:14px}
+details.ficha .fx{margin:10px 0 0;font-size:13px;color:var(--ink2)}
+details.ficha dt{font-weight:600;color:var(--ink);margin-top:10px}
+details.ficha dd{margin:2px 0 0 0}
+code.f{background:var(--page);border:1px solid var(--border);border-radius:4px;padding:1px 5px;font-size:12px}
+
+#tip{position:fixed;z-index:50;pointer-events:none;background:var(--surface);border:1px solid var(--axis);
+  border-radius:8px;padding:8px 11px;font-size:12px;box-shadow:0 4px 14px rgba(0,0,0,.13);display:none;max-width:280px}
+#tip .tt{color:var(--muted);margin-bottom:3px}
+#tip .tr{display:flex;align-items:center;gap:6px;margin-top:2px}
+#tip .tr .k{width:12px;height:3px;border-radius:2px;flex:0 0 auto}
+#tip .tr .v{font-weight:650;font-variant-numeric:tabular-nums}
+#tip .tr .n{color:var(--ink2)}
+
+footer{margin-top:34px;padding-top:14px;border-top:1px solid var(--grid);color:var(--muted);font-size:12px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px}
+@media (max-width:720px){ .row2{grid-template-columns:1fr} .f-note{display:none} }
+@media print{
+  @page{ size:A4; margin:9mm }
+  .filters,.tbtn,nav.secnav,#btn-tema{display:none}
+  .card,.kpi,.array{break-inside:avoid;border:1px solid #ccc}
+  .nivel{break-after:avoid}
+  body{background:#fff}
+  .wrap{padding:0;max-width:none}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <div>
+      <h1>Tablero de mortalidad y ENT — El Salvador</h1>
+      <div class="sub">Serie 2000–2025 con proyecciones a 2035 · 14 departamentos · Corte: 7 de agosto de 2026</div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <span class="sim-badge">Datos simulados — no oficiales</span>
+      <button class="ghost" id="btn-tema" title="Alternar tema">◐ Tema</button>
+    </div>
+  </header>
+
+  <nav class="secnav">
+    <a href="#sec-pan">Panorama</a><a href="#sec-ent">ENT prematura</a><a href="#sec-mat">Mortalidad materna</a>
+    <a href="#sec-inc">Incidencia</a><a href="#sec-prev">Prevalencia</a><a href="#sec-aj">Tasa ajustada</a><a href="#sec-proy">Proyecciones</a>
+  </nav>
+
+  <div class="filters">
+    <div class="fgroup"><label>Año de referencia</label><select id="f-anio"></select></div>
+    <div class="fgroup"><label>Sexo</label>
+      <select id="f-sexo"><option value="T">Ambos sexos</option><option value="H">Hombres</option><option value="M">Mujeres</option></select></div>
+    <div class="fgroup"><label>Departamento</label><select id="f-depto"><option value="">Todo el país</option></select></div>
+    <button class="ghost" id="btn-reset" style="align-self:flex-end">Restablecer</button>
+    <div class="f-note">Todos los datos son ficticios, generados por el modelo documentado en la ficha metodológica. No son estadísticas oficiales.</div>
+  </div>
+
+  <!-- ═══ PANORAMA ═══ -->
+  <div class="nivel" id="sec-pan"><span class="tag">Panorama</span><h2>El país en cinco cifras</h2><span class="q">indicadores nacionales del año de referencia</span></div>
+  <div class="kpis" id="kpi-pan"></div>
+
+  <!-- ═══ 1 · ENT PREMATURA ═══ -->
+  <div class="nivel" id="sec-ent"><span class="tag">Sección 1</span><h2>Mortalidad prematura por enfermedades no transmisibles</h2><span class="q">muertes entre 30 y 69 años por las 4 ENT principales · ODS 3.4</span></div>
+  <div class="kpis" id="kpi-ent"></div>
+  <div class="row2">
+    <div class="card">
+      <div class="card-head"><div><h3>Las cuatro ENT, una por panel</h3>
+        <div class="csub" id="sub-entmult"></div></div>
+        <button class="tbtn" data-table="entmult">⊞ Tabla</button></div>
+      <figure id="ch-entmult" aria-label="Pequeños múltiplos de mortalidad prematura por ENT"></figure>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><h3>Brecha de sexo por departamento</h3>
+        <div class="csub" id="sub-entdumb">Probabilidad de morir entre 30 y 70 por ENT · cada línea une mujeres → hombres</div></div>
+        <button class="tbtn" data-table="entdumb">⊞ Tabla</button></div>
+      <div class="legend" id="leg-entdumb"></div>
+      <figure id="ch-entdumb" aria-label="Brecha de sexo en mortalidad prematura por departamento"></figure>
+    </div>
+  </div>
+
+  <!-- ═══ 2 · MORTALIDAD MATERNA ═══ -->
+  <div class="nivel" id="sec-mat"><span class="tag">Sección 2</span><h2>Mortalidad materna</h2><span class="q">razón por 100.000 nacidos vivos · ODS 3.1</span></div>
+  <div class="kpis" id="kpi-mat"></div>
+  <div class="row2">
+    <div class="card">
+      <div class="card-head"><div><h3>Razón de mortalidad materna, 2000–2025</h3>
+        <div class="csub">Con banda de incertidumbre (±1,96 EE): con pocas muertes, la banda importa</div></div>
+        <button class="tbtn" data-table="rmm">⊞ Tabla</button></div>
+      <div class="legend" id="leg-rmm"></div>
+      <figure id="ch-rmm" aria-label="Serie de razón de mortalidad materna"></figure>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><h3>Cada punto es una muerte materna</h3>
+        <div class="csub" id="sub-swarm"></div></div>
+        <button class="tbtn" data-table="swarm">⊞ Tabla</button></div>
+      <div class="legend" id="leg-swarm"></div>
+      <figure id="ch-swarm" aria-label="Enjambre de muertes maternas del año por mes y edad"></figure>
+      <div class="insight" id="ins-swarm"></div>
+    </div>
+  </div>
+
+  <!-- ═══ 3 · INCIDENCIA ═══ -->
+  <div class="nivel" id="sec-inc"><span class="tag">Sección 3</span><h2>Incidencia</h2><span class="q">casos nuevos: dengue, enfermedad renal crónica y diabetes</span></div>
+  <div class="kpis" id="kpi-inc"></div>
+  <div class="card" style="margin-bottom:12px">
+    <div class="card-head"><div><h3>Dengue: 16 años de semanas epidemiológicas</h3>
+      <div class="csub">Casos semanales 2010–2025 · cada fila es un año; los años epidémicos se encienden solos</div></div>
+      <button class="tbtn" data-table="denguehm">⊞ Tabla</button></div>
+    <figure><canvas id="ch-denguehm" style="width:100%;display:block;border-radius:6px"></canvas></figure>
+    <div class="scaleleg"><span>0</span><div class="bar" id="dengue-bar"></div><span id="dengue-max"></span><span style="margin-left:6px">casos por semana</span></div>
+  </div>
+  <div class="row2">
+    <div class="card">
+      <div class="card-head"><div><h3>Corredor endémico de dengue, 2026</h3>
+        <div class="csub">Cuartiles de los años no epidémicos: la línea es el año en curso (a semana 31)</div></div>
+        <button class="tbtn" data-table="corredor">⊞ Tabla</button></div>
+      <div class="legend" id="leg-corredor"></div>
+      <figure id="ch-corredor" aria-label="Corredor endémico de dengue"></figure>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><h3>ERC: incidencia por departamento</h3>
+        <div class="csub" id="sub-erc"></div></div></div>
+      <div class="mapgrid" id="ch-ercmap"></div>
+      <div class="scaleleg"><span id="erc-lo"></span><div class="bar" id="erc-bar"></div><span id="erc-hi"></span><span style="margin-left:6px">casos nuevos por 100.000 adultos</span></div>
+      <div class="insight">El corredor costero del Bajo Lempa (Usulután, La Paz, San Vicente) concentra la nefropatía no tradicional de trabajadores agrícolas: incidencia doble o triple que el resto del país.</div>
+    </div>
+  </div>
+
+  <!-- ═══ 4 · PREVALENCIA ═══ -->
+  <div class="nivel" id="sec-prev"><span class="tag">Sección 4</span><h2>Prevalencia</h2><span class="q">condiciones crónicas en la población adulta (20+)</span></div>
+  <div class="card" style="margin-bottom:12px">
+    <div class="card-head"><div><h3 id="h-arrays">De cada 100 adultos…</h3>
+      <div class="csub" id="sub-arrays"></div></div>
+      <button class="tbtn" data-table="arrays">⊞ Tabla</button></div>
+    <figure><div class="arrays" id="ch-arrays"></div></figure>
+  </div>
+  <div class="card" style="margin-bottom:12px">
+    <div class="card-head"><div><h3>La prevalencia sube con la edad</h3>
+      <div class="csub" id="sub-prevedad"></div></div>
+      <button class="tbtn" data-table="prevedad">⊞ Tabla</button></div>
+    <div class="legend" id="leg-prevedad"></div>
+    <figure id="ch-prevedad" aria-label="Prevalencia por grupo de edad"></figure>
+  </div>
+
+  <!-- ═══ 5 · TASA AJUSTADA ═══ -->
+  <div class="nivel" id="sec-aj"><span class="tag">Sección 5</span><h2>Tasa ajustada por edad</h2><span class="q">por qué la tasa bruta engaña cuando el país envejece</span></div>
+  <div class="kpis" id="kpi-aj"></div>
+  <div class="row2">
+    <div class="card">
+      <div class="card-head"><div><h3>Bruta vs. ajustada, 2000–2025</h3>
+        <div class="csub" id="sub-ajlineas"></div></div>
+        <button class="tbtn" data-table="ajlineas">⊞ Tabla</button></div>
+      <div class="legend" id="leg-ajlineas"></div>
+      <figure id="ch-ajlineas" aria-label="Tasa bruta frente a tasa ajustada"></figure>
+      <div class="insight">Las dos curvas cuentan historias opuestas: la bruta sube porque El Salvador envejece; la ajustada baja porque el riesgo real de morir a cada edad mejora. Un tablero que solo muestre la bruta concluiría lo contrario de la verdad.</div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><h3>El ajuste reordena departamentos</h3>
+        <div class="csub" id="sub-ajdumb">Cada flecha va de la tasa bruta → a la ajustada · orden por tasa ajustada</div></div>
+        <button class="tbtn" data-table="ajdumb">⊞ Tabla</button></div>
+      <div class="legend" id="leg-ajdumb"></div>
+      <figure id="ch-ajdumb" aria-label="Tasa bruta y ajustada por departamento"></figure>
+    </div>
+  </div>
+
+  <!-- ═══ 6 · PROYECCIONES ═══ -->
+  <div class="nivel" id="sec-proy"><span class="tag">Sección 6</span><h2>Proyecciones de mortalidad</h2><span class="q">2026–2035, tres escenarios con abanico de incertidumbre</span></div>
+  <div class="kpis" id="kpi-proy"></div>
+  <div class="row2">
+    <div class="card">
+      <div class="card-head"><div><h3>Defunciones anuales proyectadas</h3>
+        <div class="csub">Histórico 2000–2025 y proyección a 2035 · abanico = incertidumbre 80 y 95 %</div></div>
+        <button class="tbtn" data-table="fan">⊞ Tabla</button></div>
+      <div class="legend" id="leg-fan"></div>
+      <figure id="ch-fan" aria-label="Proyección de defunciones con escenarios"></figure>
+      <div class="insight">Aunque el riesgo por edad siga bajando, las defunciones totales suben: el envejecimiento pesa más que la mejora. El escenario de intervención en ENT recorta la curva; el estancamiento la dispara.</div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><h3>El país que viene: pirámide 2025 vs. 2035</h3>
+        <div class="csub">Barras llenas: población 2025 · contorno: proyección 2035</div></div>
+        <button class="tbtn" data-table="pir">⊞ Tabla</button></div>
+      <div class="legend" id="leg-pir"></div>
+      <figure id="ch-pir" aria-label="Pirámide poblacional 2025 y proyección 2035"></figure>
+    </div>
+  </div>
+
+  <details class="ficha">
+    <summary>Ficha metodológica — definiciones, fórmulas y simulación de los datos</summary>
+    <dl class="fx">
+      <dt>Incidencia</dt><dd>Casos <b>nuevos</b> en un período entre la población en riesgo: mide la velocidad de aparición. Aquí: por 100.000 (dengue) y por 100.000 adultos (ERC, diabetes).</dd>
+      <dt>Prevalencia</dt><dd>Casos <b>existentes</b> (nuevos + antiguos) en un momento dado entre la población: mide la carga instalada. Una condición crónica puede tener incidencia baja y prevalencia enorme.</dd>
+      <dt>Mortalidad prematura por ENT (ODS 3.4.1)</dt><dd><code class="f">₄₀q₃₀ = 1 − Π(1 − ₅qₓ)</code> entre 30 y 70 años, solo con cardiovasculares, cáncer, diabetes y respiratorias crónicas. Meta 2030: reducir un tercio frente a 2015.</dd>
+      <dt>Razón de mortalidad materna</dt><dd>Muertes maternas / nacidos vivos × 100.000. La banda de la serie es ±1,96 errores estándar (aprox. Poisson): con ~25 muertes al año, el azar mueve la cifra varios puntos.</dd>
+      <dt>Tasa ajustada por edad</dt><dd>Estandarización directa con la población estándar OMS: <code class="f">Σ(tasaᵢ × pesoOMSᵢ)</code>. La bruta responde a la estructura etaria; la ajustada, al riesgo real.</dd>
+      <dt>Corredor endémico</dt><dd>Cuartiles semanales de los años <b>no epidémicos</b> recientes: zona de éxito (&lt; Q1), seguridad (Q1–mediana), alerta (mediana–Q3) y epidemia (&gt; Q3).</dd>
+      <dt>Proyecciones</dt><dd>Se extienden las tendencias del modelo (mejora del riesgo por edad, envejecimiento, crecimiento poblacional decreciente). Escenarios: <b>base</b> (mejora actual continúa), <b>intervención ENT</b> (mejora acelerada por prevención y atención), <b>estancamiento</b> (la mejora se frena). Abanico: ±1,5 %·√t (80 %) y ±2,5 %·√t (95 %).</dd>
+      <dt>Simulación</dt><dd>⚠ Todos los microdatos se generan con un modelo determinista (semilla fija) inspirado en patrones documentados de El Salvador: transición demográfica acelerada, ERC no tradicional del Bajo Lempa, dengue estacional con años epidémicos, alza y caída del homicidio (pico 2015-16, desplome post-2019) y choque COVID 2020-21. <b>Ninguna cifra es real ni oficial.</b></dd>
+    </dl>
+  </details>
+
+  <footer>
+    <span>⚠ Ejercicio de portafolio con datos 100 % simulados. No representa al MINSAL ni contiene estadísticas oficiales de El Salvador.</span>
+    <span>Elaboración: Daniel Cruz · HTML autocontenido, sin dependencias</span>
+  </footer>
+</div>
+
+<div id="tip" role="tooltip"></div>
+
+<script>
+"use strict";
+/* ═══════════ BLOQUE A · UTILIDADES ═══════════ */
+
+// PRNG con semilla fija: los "datos" son idénticos en cada carga.
+function mulberry32(seed){
+  return function(){
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function hashStr(s){ let h = 2166136261; for(let i=0;i<s.length;i++){ h ^= s.charCodeAt(i); h = Math.imul(h,16777619); } return h >>> 0; }
+const _noiseCache = new Map();
+function noise(key, spread){                      // factor ~N(1, spread), estable por clave
+  if(!_noiseCache.has(key)){
+    const r = mulberry32(hashStr(key));
+    _noiseCache.set(key, 1 + spread * ((r()+r()+r())/1.5 - 1));
+  }
+  return _noiseCache.get(key);
+}
+const _nf = {};
+function fmt(v, dec=0){ if(!_nf[dec]) _nf[dec] = new Intl.NumberFormat("es",{minimumFractionDigits:dec,maximumFractionDigits:dec}); return _nf[dec].format(v); }
+function el(html){ const d = document.createElement("div"); d.innerHTML = html; return d.firstElementChild; }
+function svgEl(tag, attrs){ const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for(const k in attrs) e.setAttribute(k, attrs[k]); return e; }
+function cssVar(n){ return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+function isDark(){ return document.documentElement.getAttribute("data-theme") === "dark"; }
+
+// Rampas secuenciales (azul por defecto; naranja para el segundo contexto:
+// el heatmap de dengue). En oscuro se invierten: "más" debe brillar más.
+const SEQ_BLUE   = ["#cde2fb","#9ec5f4","#6da7ec","#3987e5","#256abf","#184f95","#0d366b"];
+const SEQ_ORANGE = ["#fde5d9","#f8c4a8","#f39e73","#eb6834","#cf4e1d","#a83c13","#7c2b0c"];
+function seqRamp(stops){ return isDark() ? stops.slice().reverse() : stops; }
+function hexToRgb(h){ h = h.replace("#",""); return [parseInt(h.slice(0,2),16),parseInt(h.slice(2,4),16),parseInt(h.slice(4,6),16)]; }
+function ramp(stops, t){
+  t = Math.max(0, Math.min(1, t));
+  const n = stops.length-1, i = Math.min(Math.floor(t*n), n-1), f = t*n - i;
+  const a = hexToRgb(stops[i]), b = hexToRgb(stops[i+1]);
+  return `rgb(${Math.round(a[0]+(b[0]-a[0])*f)},${Math.round(a[1]+(b[1]-a[1])*f)},${Math.round(a[2]+(b[2]-a[2])*f)})`;
+}
+function luminance(rgbStr){ const m = rgbStr.match(/\d+/g).map(Number); return (0.2126*m[0]+0.7152*m[1]+0.0722*m[2])/255; }
+/* ═══════════ BLOQUE B · MODELO — EL SALVADOR SIMULADO ═══════════
+   Patrones verosímiles, cifras ficticias. Sustituir este bloque por
+   lecturas de JSON para conectar datos reales. */
+
+const YEARS = []; for(let y=2000; y<=2025; y++) YEARS.push(y);
+const PROJ_YEARS = []; for(let y=2026; y<=2035; y++) PROJ_YEARS.push(y);
+
+// 19 grupos de edad; who = población estándar OMS (para la tasa ajustada)
+const AGES = [
+  {lo:0,hi:0,n:1,mid:0.5,label:"<1",who:1.77},{lo:1,hi:4,n:4,mid:3,label:"1–4",who:7.09},
+  {lo:5,hi:9,n:5,mid:7.5,label:"5–9",who:8.69},{lo:10,hi:14,n:5,mid:12.5,label:"10–14",who:8.60},
+  {lo:15,hi:19,n:5,mid:17.5,label:"15–19",who:8.47},{lo:20,hi:24,n:5,mid:22.5,label:"20–24",who:8.22},
+  {lo:25,hi:29,n:5,mid:27.5,label:"25–29",who:7.93},{lo:30,hi:34,n:5,mid:32.5,label:"30–34",who:7.61},
+  {lo:35,hi:39,n:5,mid:37.5,label:"35–39",who:7.15},{lo:40,hi:44,n:5,mid:42.5,label:"40–44",who:6.59},
+  {lo:45,hi:49,n:5,mid:47.5,label:"45–49",who:6.04},{lo:50,hi:54,n:5,mid:52.5,label:"50–54",who:5.37},
+  {lo:55,hi:59,n:5,mid:57.5,label:"55–59",who:4.55},{lo:60,hi:64,n:5,mid:62.5,label:"60–64",who:3.72},
+  {lo:65,hi:69,n:5,mid:67.5,label:"65–69",who:2.96},{lo:70,hi:74,n:5,mid:72.5,label:"70–74",who:2.21},
+  {lo:75,hi:79,n:5,mid:77.5,label:"75–79",who:1.52},{lo:80,hi:84,n:5,mid:82.5,label:"80–84",who:0.91},
+  {lo:85,hi:99,n:15,mid:90,label:"85+",who:0.63},
+];
+const WHO_TOTAL = AGES.reduce((s,a)=>s+a.who,0);
+
+// Los 14 departamentos reales. peso ≈ participación poblacional aproximada;
+// dev = índice de desarrollo ficticio; viol = exposición histórica a violencia;
+// erc = factor de nefropatía no tradicional (Bajo Lempa y costa oriental);
+// r,c = posición en el mosaico 3×7 (oeste → este, como el país).
+const DEPTS = [
+  {id:"AH", nombre:"Ahuachapán",   peso:.057, dev:.45, viol:1.00, erc:1.0, malDef:17, r:1,c:0},
+  {id:"SA", nombre:"Santa Ana",    peso:.091, dev:.62, viol:1.15, erc:1.0, malDef:10, r:0,c:1},
+  {id:"SO", nombre:"Sonsonate",    peso:.081, dev:.58, viol:1.30, erc:1.2, malDef:12, r:2,c:0},
+  {id:"CH", nombre:"Chalatenango", peso:.031, dev:.48, viol:0.70, erc:0.9, malDef:15, r:0,c:2},
+  {id:"LL", nombre:"La Libertad",  peso:.124, dev:.82, viol:1.30, erc:1.0, malDef:6,  r:1,c:1},
+  {id:"SS", nombre:"San Salvador", peso:.268, dev:.85, viol:1.50, erc:0.8, malDef:5,  r:1,c:2},
+  {id:"CU", nombre:"Cuscatlán",    peso:.040, dev:.60, viol:1.10, erc:1.0, malDef:11, r:1,c:3},
+  {id:"LP", nombre:"La Paz",       peso:.056, dev:.52, viol:1.25, erc:2.0, malDef:14, r:2,c:2},
+  {id:"CA", nombre:"Cabañas",      peso:.025, dev:.38, viol:0.90, erc:1.0, malDef:21, r:0,c:3},
+  {id:"SV", nombre:"San Vicente",  peso:.028, dev:.50, viol:1.00, erc:1.9, malDef:14, r:1,c:4},
+  {id:"US", nombre:"Usulután",     peso:.056, dev:.48, viol:1.10, erc:2.4, malDef:15, r:2,c:4},
+  {id:"SM", nombre:"San Miguel",   peso:.080, dev:.60, viol:1.20, erc:1.5, malDef:11, r:1,c:5},
+  {id:"MO", nombre:"Morazán",      peso:.031, dev:.36, viol:0.75, erc:1.0, malDef:22, r:0,c:5},
+  {id:"LU", nombre:"La Unión",     peso:.041, dev:.42, viol:1.00, erc:1.4, malDef:19, r:1,c:6},
+];
+(function(){ const s = DEPTS.reduce((a,d)=>a+d.peso,0); DEPTS.forEach(d=>d.peso/=s); })();
+
+// Población: ~5,96 M (2000) → ~6,36 M (2025); crecimiento lento que se apaga
+// (fecundidad en caída + migración). Más allá de 2025 sigue frenándose.
+function popTotal(year){
+  let p = 5.96e6;
+  for(let y=2001; y<=year; y++){
+    const r = Math.max(0.0005, 0.0055 - 0.0002*(y-2000));
+    p *= 1 + r;
+  }
+  return p;
+}
+// Estructura etaria: transición demográfica acelerada. La interpolación se
+// extiende más allá de 2025 (t>1) para las proyecciones, con tope en 2035.
+const SHARE2000 = [2.5,9.6,11.4,11.0,10.2,9.4,8.2,7.2,6.2,5.4,4.6,3.8,3.0,2.3,1.6,1.2,0.9,0.5,0.4];
+const SHARE2025 = [1.4,5.6,6.6,7.2,7.6,8.0,7.9,7.6,7.3,6.9,6.4,5.8,5.1,4.4,3.6,2.8,2.0,1.2,0.9];
+function ageShare(year, gi){
+  const t = Math.min((year-2000)/25, 1.4);          // extrapola hasta 2035
+  const T0 = SHARE2000.reduce((a,b)=>a+b,0), T1 = SHARE2025.reduce((a,b)=>a+b,0);
+  const s = Math.max(0.15*SHARE2025[gi]/T1, SHARE2000[gi]/T0 + (SHARE2025[gi]/T1 - SHARE2000[gi]/T0)*t);
+  return s;
+}
+function ageShareNorm(year){                        // shares renormalizadas (suman 1)
+  const raw = AGES.map((_,gi)=>ageShare(year,gi));
+  const s = raw.reduce((a,b)=>a+b,0);
+  return raw.map(v=>v/s);
+}
+function popCell(year, dept, sex, gi){
+  const sh = ageShareNorm(year)[gi];
+  const base = popTotal(year) * (dept?dept.peso:1) * sh;
+  const fem = 0.492 + 0.0018*AGES[gi].mid/10;       // sesgo femenino en edades altas
+  return base * (sex==="M" ? Math.min(fem,.60) : 1-Math.min(fem,.60));
+}
+
+// La historia del homicidio salvadoreño como multiplicador anual de la
+// "joroba" de violencia: sube hasta el pico 2015-16 y se desploma después.
+const VIO = {2000:1.0,2003:1.05,2006:1.15,2009:1.35,2011:1.45,2012:1.10,2013:1.15,2014:1.7,
+             2015:2.6,2016:2.3,2017:1.9,2018:1.6,2019:1.25,2020:0.8,2021:0.6,2022:0.35,
+             2023:0.22,2024:0.18,2025:0.16,2035:0.14};
+function vio(year){
+  const ks = Object.keys(VIO).map(Number).sort((a,b)=>a-b);
+  if(year<=ks[0]) return VIO[ks[0]];
+  for(let i=1;i<ks.length;i++) if(year<=ks[i]){
+    const a=ks[i-1],b=ks[i]; return VIO[a]+(VIO[b]-VIO[a])*(year-a)/(b-a);
+  }
+  return VIO[ks[ks.length-1]];
+}
+
+// ── Tasa de mortalidad m(edad) — corazón del modelo ──
+// esc: escenario de proyección ("base" | "opt" | "pes"), solo pesa tras 2025.
+function mortRate(age, year, sex, dept, esc){
+  const t = year - 2000;
+  let impSen = Math.pow(1-0.014, t);                // mejora secular del riesgo crónico
+  let impInf = Math.pow(1-0.036, t);                // la infantil mejora más rápido
+  if(year > 2025){                                  // escenarios de proyección
+    const tp = year - 2025;
+    if(esc === "opt") impSen *= Math.pow(1-0.010, tp);
+    if(esc === "pes") impSen *= Math.pow(1+0.011, tp);
+  }
+  const d = dept || {dev:.65, viol:1.15, erc:1.1, id:"NAC"};
+  const devMult = 1.26 - 0.40*d.dev;
+  // infantil-niñez: TMI ~24‰ (2000) → ~9‰ (2025)
+  const infant = 0.027*impInf*Math.exp(-age/1.4) + 0.0007*impInf*Math.exp(-age/9);
+  // joroba de causas externas: tránsito estable + violencia con su historia
+  const humpT = (sex==="H"?0.00052:0.00016) * Math.exp(-Math.pow(age-26,2)/(2*15*15));
+  const humpV = (sex==="H"?0.00135:0.00019) * vio(year) * d.viol * Math.exp(-Math.pow(age-25,2)/(2*11*11));
+  // plus de ERC en hombres 25–60 de zonas agrícolas costeras (Bajo Lempa)
+  const ercAdd = (sex==="H"?0.00034:0.00009) * (d.erc-0.8) * Math.pow(1.012,t) * Math.exp(-Math.pow(age-47,2)/(2*14*14));
+  // senescente Gompertz (EV ~70 en 2000 → ~75 en 2025)
+  const sen = (sex==="H"?0.000068:0.000046) * impSen * Math.exp(0.093*age);
+  // choque COVID concentrado en mayores
+  let covid = 0;
+  const cs = Math.max(0, Math.min(1,(age-30)/40));
+  if(year===2020) covid = 0.34*cs; else if(year===2021) covid = 0.28*cs; else if(year===2022) covid = 0.05*cs;
+  const nz = noise("m"+year+(d.id||"")+sex+Math.round(age/5), 0.025);
+  return (infant + humpT + humpV + ercAdd + sen) * devMult * (1+covid) * nz;
+}
+
+// Mezcla de causas (peso relativo por edad/sexo/año/depto; se normaliza)
+const CAUSES = [
+  {id:"cardio",nombre:"Enfermedades cardiovasculares",ecnt:true},
+  {id:"cancer",nombre:"Tumores malignos",ecnt:true},
+  {id:"diab",nombre:"Diabetes mellitus",ecnt:true},
+  {id:"repc",nombre:"Respiratorias crónicas",ecnt:true},
+  {id:"renal",nombre:"Enfermedad renal crónica",ecnt:false},
+  {id:"ira",nombre:"Infecciones respiratorias",ecnt:false},
+  {id:"infec",nombre:"Infecciosas y parasitarias",ecnt:false},
+  {id:"perin",nombre:"Afecciones perinatales",ecnt:false},
+  {id:"homic",nombre:"Agresiones (homicidios)",ecnt:false},
+  {id:"transito",nombre:"Accidentes de tránsito",ecnt:false},
+  {id:"suic",nombre:"Lesiones autoinfligidas",ecnt:false},
+  {id:"resto",nombre:"Demás causas definidas",ecnt:false},
+];
+function causeWeight(c, age, sex, year, dept){
+  const t = (year-2000)/25, d = dept || {viol:1.15, erc:1.1};
+  switch(c.id){
+    case "cardio":   return 0.05 + Math.pow(Math.max(age-25,0)/60,2.1)*4.0;
+    case "cancer":   return 0.04 + Math.pow(Math.max(age-25,0)/60,1.9)*(2.4+0.5*t);
+    case "diab":     return (0.012 + Math.pow(Math.max(age-30,0)/60,2.0)*1.25)*(1+0.8*t);
+    case "repc":     return 0.01 + Math.pow(Math.max(age-40,0)/55,2.4)*0.85;
+    case "renal":    return (0.015 + Math.pow(Math.max(age-25,0)/60,1.6)*0.85)*(sex==="H"?1.5:0.8)*d.erc*(1+0.5*t);
+    case "ira":      return (age<5?0.85:0.05+Math.pow(Math.max(age-55,0)/45,2)*0.85)*(1.25-0.5*t);
+    case "infec":    return (age<5?1.0:0.20)*(1.35-0.75*t);
+    case "perin":    return age<1 ? 6.2 : 0;
+    case "homic":    return Math.exp(-Math.pow(age-25,2)/(2*11*11))*(sex==="H"?1.5:0.17)*vio(year)*d.viol;
+    case "transito": return Math.exp(-Math.pow(age-26,2)/(2*15*15))*(sex==="H"?0.85:0.28);
+    case "suic":     return Math.exp(-Math.pow(age-28,2)/(2*17*17))*(sex==="H"?0.38:0.12)*(0.9+0.4*t);
+    case "resto":    return 0.6 + Math.pow(age/90,2)*1.35;
+  }
+  return 0;
+}
+
+// Nacimientos (~138 mil en 2000 → ~86 mil en 2025: caída real de la fecundidad)
+function births(year, dept){
+  const cbr = (23.2 - 9.8*Math.min((year-2000)/25,1.3)) / 1000;
+  return popTotal(year) * (dept?dept.peso:1) * cbr;
+}
+// RMM: 72 (2000) → ~29 (2025). El Salvador cumple la meta ODS desde hace años,
+// pero el gradiente territorial persiste.
+function rmm(year, dept){
+  const base = 72 * Math.pow(1-0.036, Math.min(year,2025)-2000);
+  const mult = dept ? (1.85 - 1.30*dept.dev) : 1;
+  return base * mult * noise("rmm"+year+(dept?dept.id:"N"), 0.06);
+}
+// Parto institucional: 82 % → 99 %
+function partoInst(year){ return Math.min(99.3, 82 + 17.5*Math.min((year-2000)/22,1)); }
+
+// ── Dengue semanal (2010–2026): estacional + años epidémicos ──
+const DENGUE_EPI = {2012:1.7, 2014:3.4, 2019:4.3, 2024:2.9, 2022:1.5};
+function dengueAnnualRate(year){                    // casos por 100.000 al año
+  return (78 + 1.1*(year-2010)) * (DENGUE_EPI[year] || 1) * noise("dgy"+year, 0.08);
+}
+function dengueWeek(year, w, dept){
+  // forma estacional: lluvia mayo–octubre, pico ~semana 27; normalizada a media 1
+  const season = 0.32 + 1.9*Math.exp(-Math.pow(w-27,2)/(2*9.5*9.5));
+  const sharp = DENGUE_EPI[year] ? 1 + 0.35*Math.exp(-Math.pow(w-28,2)/(2*6*6)) : 1;
+  const rate = year===2026 ? 92*1.22 : dengueAnnualRate(year);   // 2026: temporada en alerta
+  const pop = popTotal(Math.min(year,2025)) * (dept?dept.peso:1);
+  return rate*pop/1e5/52 * season * sharp * noise("dgw"+year+"_"+w+(dept?dept.id:""), 0.13);
+}
+// ── Incidencia de ERC y diabetes (nuevos casos por 100.000 adultos) ──
+function adultPop(year, dept){
+  const sh = ageShareNorm(year);
+  let s = 0; AGES.forEach((g,gi)=>{ if(g.mid>=20) s += sh[gi]; });
+  return popTotal(year)*(dept?dept.peso:1)*s;
+}
+function ercIncidence(year, dept){                  // fuerte gradiente Bajo Lempa
+  const f = dept ? dept.erc : DEPTS.reduce((s,d)=>s+d.erc*d.peso,0);
+  return 118 * f * Math.pow(1.021, year-2010) * noise("erc"+year+(dept?dept.id:"N"), 0.05);
+}
+function diabIncidence(year, dept){
+  const f = dept ? (0.8+0.35*dept.dev) : 1;
+  return 410 * f * Math.pow(1.018, year-2010) * noise("dbi"+year+(dept?dept.id:"N"), 0.04);
+}
+
+// ── Prevalencias adultas (logísticas por edad × factor temporal) ──
+const CONDS = [
+  {id:"hta", nombre:"Hipertensión arterial", short:"Hipertensión", color:"var(--s1)", pf:(a)=>0.72/(1+Math.exp(-0.075*(a-52)))},
+  {id:"dm",  nombre:"Diabetes",              short:"Diabetes",     color:"var(--s2)", pf:(a)=>0.34/(1+Math.exp(-0.09*(a-58)))},
+  {id:"ob",  nombre:"Obesidad",              short:"Obesidad",     color:"var(--s3)", pf:(a)=>0.17+0.17*Math.exp(-Math.pow(a-48,2)/700)},
+  {id:"erc", nombre:"Enf. renal crónica",    short:"ERC",          color:"var(--s4)", pf:(a)=>0.30/(1+Math.exp(-0.10*(a-62)))},
+];
+function prevalence(cond, year, sex, dept, ageMid){
+  const t = Math.min((year-2000)/25, 1.4);
+  const yearF = 0.80 + 0.24*t;                      // las crónicas van al alza
+  let v = cond.pf(ageMid) * yearF;
+  if(cond.id==="erc"){
+    const f = dept ? dept.erc : DEPTS.reduce((s,d)=>s+d.erc*d.peso,0);
+    v *= 0.55*f * (sex==="H"?1.28:(sex==="M"?0.78:1));
+  }
+  if(cond.id==="dm" && sex==="M") v *= 1.06;
+  if(cond.id==="ob") v *= (sex==="M"?1.25:(sex==="H"?0.78:1));
+  if(cond.id==="hta" && sex==="H") v *= 1.08;
+  return Math.min(v, 0.85) * noise("pv"+cond.id+year+(sex||"")+(dept?dept.id:""), 0.03);
+}
+function prevalenceAdult(cond, year, sex, dept){    // agregada 20+ ponderando la pirámide
+  const sh = ageShareNorm(year);
+  let num = 0, den = 0;
+  AGES.forEach((g,gi)=>{ if(g.mid>=20){ num += sh[gi]*prevalence(cond,year,sex,dept,g.mid); den += sh[gi]; }});
+  return num/den*100;                               // en %
+}
+/* ═══════════ BLOQUE C · MÉTRICAS EPIDEMIOLÓGICAS ═══════════ */
+
+const _aggCache = new Map();
+function aggregate(year, sex, dept, esc){           // defunciones y población por grupo de edad
+  const key = year+"|"+sex+"|"+(dept?dept.id:"N")+"|"+(esc||"base");
+  if(_aggCache.has(key)) return _aggCache.get(key);
+  const rows = AGES.map((g,gi)=>{
+    let deaths=0, pop=0;
+    const sexes = sex==="T" ? ["H","M"] : [sex];
+    const depts = dept ? [dept] : DEPTS;
+    for(const d of depts) for(const s of sexes){
+      const p = popCell(year,d,s,gi); pop += p;
+      deaths += p * mortRate(g.mid,year,s,d,esc);
+    }
+    return {g, deaths, pop, m: deaths/pop};
+  });
+  _aggCache.set(key, rows);
+  return rows;
+}
+const sumDeaths = rows => rows.reduce((s,r)=>s+r.deaths,0);
+const sumPop    = rows => rows.reduce((s,r)=>s+r.pop,0);
+function crudeRate(rows){ return sumDeaths(rows)/sumPop(rows)*1e5; }
+function adjRate(rows){ return rows.reduce((s,r,i)=>s + r.m*AGES[i].who/WHO_TOTAL,0)*1e5; }
+
+function lifeExpectancy(rows){                      // tabla de vida abreviada
+  let l = 100000, T = 0;
+  for(let i=0;i<rows.length;i++){
+    const g = AGES[i], m = rows[i].m, a = i===0?0.3:0.5;
+    let q = i===rows.length-1 ? 1 : (g.n*m)/(1+(g.n*(1-a))*m);
+    q = Math.min(q,1);
+    const d = l*q;
+    const L = i===rows.length-1 ? (m>0?l/m:0) : g.n*(l-d)+a*g.n*d;
+    T += L; l -= d;
+  }
+  return T/100000;
+}
+// ODS 3.4.1: probabilidad de morir 30–70 SOLO por las 4 ENT
+function q3070(year, sex, dept, esc){
+  const sexes = sex==="T"?["H","M"]:[sex];
+  const depts = dept?[dept]:DEPTS;
+  let prod = 1;
+  for(let gi=7; gi<=14; gi++){
+    const g = AGES[gi];
+    let dE=0, p=0;
+    for(const d of depts) for(const s of sexes){
+      const pc = popCell(year,d,s,gi); p += pc;
+      const mAll = mortRate(g.mid,year,s,d,esc);
+      let wT=0,wE=0;
+      for(const c of CAUSES){ const w = causeWeight(c,g.mid,s,year,d); wT+=w; if(c.ecnt) wE+=w; }
+      dE += pc*mAll*(wE/wT);
+    }
+    const mE = dE/p, q = 5*mE/(1+2.5*mE);
+    prod *= (1-q);
+  }
+  return 1-prod;
+}
+// Defunciones prematuras (30–69) por cada ENT, y AVPP de las ENT (<75).
+// Memoizada: los pequeños múltiplos y los sparklines la piden muchas veces.
+const _entCache = new Map();
+function entPremature(year, sex, dept){
+  const key = year+"|"+sex+"|"+(dept?dept.id:"N");
+  if(_entCache.has(key)) return _entCache.get(key);
+  const r = _entPremature(year, sex, dept);
+  _entCache.set(key, r);
+  return r;
+}
+function _entPremature(year, sex, dept){
+  const sexes = sex==="T"?["H","M"]:[sex];
+  const depts = dept?[dept]:DEPTS;
+  const out = {cardio:0,cancer:0,diab:0,repc:0}; let tot3069 = 0, avppENT = 0;
+  for(const d of depts) for(const s of sexes) for(let gi=0; gi<AGES.length; gi++){
+    const g = AGES[gi];
+    const dd = popCell(year,d,s,gi)*mortRate(g.mid,year,s,d);
+    let wT=0; const ws = CAUSES.map(c=>{const w=causeWeight(c,g.mid,s,year,d); wT+=w; return w;});
+    const in3069 = g.mid>=30 && g.mid<70;
+    if(in3069) tot3069 += dd;
+    CAUSES.forEach((c,ci)=>{
+      if(!c.ecnt) return;
+      const share = dd*ws[ci]/wT;
+      if(in3069) out[c.id] += share;
+      if(g.mid<75) avppENT += share*(75-g.mid);
+    });
+  }
+  return {out, tot3069, avppENT};
+}
+// Muertes maternas individuales del año (para el enjambre): registros sintéticos
+const MCAUSES = [
+  {id:"hip", nombre:"Trastornos hipertensivos", color:"var(--s1)"},
+  {id:"hem", nombre:"Hemorragia obstétrica",    color:"var(--s2)"},
+  {id:"ind", nombre:"Causas indirectas",        color:"var(--s3)"},
+  {id:"otr", nombre:"Otras directas",           color:"var(--demph)"},
+];
+function maternalDeaths(year){
+  const n = Math.max(4, Math.round(rmm(year,null)*births(year,null)/1e5));
+  const rnd = mulberry32(hashStr("mat"+year));
+  const recs = [];
+  for(let i=0;i<n;i++){
+    const u = rnd();
+    // edad: mezcla → adolescentes (embarazo adolescente) + 20-34 + 35+
+    let edad;
+    if(u < 0.16) edad = 15 + Math.round(rnd()*4);
+    else if(u < 0.78) edad = 20 + Math.round(rnd()*14);
+    else edad = 35 + Math.round(rnd()*8);
+    const cu = rnd();
+    const causa = cu<0.33 ? MCAUSES[0] : cu<0.59 ? MCAUSES[1] : cu<0.84 ? MCAUSES[2] : MCAUSES[3];
+    // departamento muestreado por nacimientos × riesgo relativo de RMM
+    let acc = 0, dep = DEPTS[0];
+    const wts = DEPTS.map(d=>d.peso*(1.85-1.30*d.dev));
+    const wT = wts.reduce((a,b)=>a+b,0), du = rnd()*wT;
+    for(let k=0;k<DEPTS.length;k++){ acc += wts[k]; if(du<=acc){ dep = DEPTS[k]; break; } }
+    recs.push({mes: 1+Math.floor(rnd()*12), edad, causa, dep});
+  }
+  return recs;
+}
+// Corredor endémico: cuartiles semanales de los años NO epidémicos recientes
+function corredorDengue(){
+  const baseYears = [2015,2016,2017,2018,2020,2021,2023,2025];   // sin años epidémicos
+  const q1=[], q2=[], q3=[];
+  for(let w=1; w<=52; w++){
+    const vals = baseYears.map(y=>dengueWeek(y,w,null)).sort((a,b)=>a-b);
+    const pick = p => { const idx=(vals.length-1)*p, lo=Math.floor(idx), f=idx-lo;
+      return vals[lo]+(vals[Math.min(lo+1,vals.length-1)]-vals[lo])*f; };
+    q1.push(pick(.25)); q2.push(pick(.5)); q3.push(pick(.75));
+  }
+  const actual = []; for(let w=1; w<=31; w++) actual.push(dengueWeek(2026,w,null));
+  return {q1,q2,q3,actual};
+}
+// Proyección de defunciones totales por escenario, con abanico de incertidumbre
+function projDeaths(year, esc){ return sumDeaths(aggregate(year,"T",state.depto,esc)); }
+function fanBand(year, esc, z){                     // z=1 → 80 %, z=1.7 → 95 %
+  const base = projDeaths(year, esc);
+  const t = Math.max(0, year-2025);
+  const w = 0.015*Math.sqrt(t)*z;
+  return {lo: base*(1-w), hi: base*(1+w)};
+}
+/* ═══════════ BLOQUE D · MOTOR DE GRÁFICOS ═══════════ */
+
+const tip = document.getElementById("tip");
+function showTip(x, y, title, rows){
+  tip.innerHTML = "";
+  const t = document.createElement("div"); t.className="tt"; t.textContent = title; tip.appendChild(t);
+  rows.forEach(r=>{
+    const d = document.createElement("div"); d.className="tr";
+    if(r.color){ const k=document.createElement("span"); k.className="k"; k.style.background=r.color; d.appendChild(k); }
+    const v = document.createElement("span"); v.className="v"; v.textContent=r.value; d.appendChild(v);
+    const n = document.createElement("span"); n.className="n"; n.textContent=r.name; d.appendChild(n);
+    tip.appendChild(d);
+  });
+  tip.style.display="block";
+  const bw=tip.offsetWidth, bh=tip.offsetHeight;
+  tip.style.left = Math.min(x+14, window.innerWidth-bw-10)+"px";
+  tip.style.top  = Math.max(8, Math.min(y-bh-12, window.innerHeight-bh-10))+"px";
+}
+function hideTip(){ tip.style.display="none"; }
+
+function niceTicks(max, count=5){
+  const raw = max/count, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1,2,2.5,5,10].map(s=>s*mag).find(s=>max/s<=count) || 10*mag;
+  const ticks=[]; for(let v=0; v<=max*1.0001; v+=step) ticks.push(v);
+  return ticks;
+}
+
+// vistas de tabla (gemela accesible de cada gráfico)
+const tableData = {};
+function registerTable(key, cols, rows){ tableData[key] = {cols, rows}; }
+document.querySelectorAll(".tbtn").forEach(btn=>{
+  btn.addEventListener("click", ()=>{
+    const card = btn.closest(".card");
+    const fig = card.querySelector("figure");
+    let tv = card.querySelector(".tblview");
+    if(tv){ tv.remove(); fig.style.display=""; btn.textContent="⊞ Tabla"; return; }
+    const td = tableData[btn.dataset.table]; if(!td) return;
+    fig.style.display="none";
+    tv = document.createElement("div"); tv.className="tblview";
+    const tbl = document.createElement("table"); tbl.className="mini";
+    const thead=document.createElement("thead"), tr=document.createElement("tr");
+    td.cols.forEach(c=>{ const th=document.createElement("th"); th.textContent=c; tr.appendChild(th); });
+    thead.appendChild(tr); tbl.appendChild(thead);
+    const tb=document.createElement("tbody");
+    td.rows.forEach(r=>{
+      const tr2=document.createElement("tr");
+      r.forEach((v,i)=>{ const tdd=document.createElement("td"); if(i>0) tdd.className="num"; tdd.textContent=v; tr2.appendChild(tdd); });
+      tb.appendChild(tr2);
+    });
+    tbl.appendChild(tb); tv.appendChild(tbl);
+    fig.after(tv); btn.textContent="▦ Gráfico";
+  });
+});
+
+// tarjeta KPI genérica (mantiene el contrato: etiqueta · valor · delta · chip · sparkline)
+function kpiTile({lbl, v, unit, dec=1, pv, goodUp=false, chip, spark, sparkColor="var(--s1)"}){
+  let deltaHtml = "";
+  if(pv != null){
+    const d = v-pv, up = d>=0;
+    const good = up===goodUp;
+    deltaHtml = `<div class="delta ${good?"gg":"bb"}">${up?"▲":"▼"} ${fmt(Math.abs(d),dec)} <span>vs. año previo</span></div>`;
+  }
+  let chipHtml = "";
+  if(chip) chipHtml = `<span class="chip ${chip.cls}">${chip.txt}</span>`;
+  let sparkHtml = "";
+  if(spark && spark.length>1){
+    const mn=Math.min(...spark), mx=Math.max(...spark), rg=(mx-mn)||1;
+    const pts = spark.map((s,i)=>`${4+i*(112/(spark.length-1))},${20-(s-mn)/rg*16}`).join(" ");
+    const last = pts.split(" ").pop().split(",");
+    sparkHtml = `<svg class="spark" viewBox="0 0 120 24" width="120" height="24" aria-hidden="true">
+      <polyline points="${pts}" fill="none" stroke="var(--demph)" stroke-width="2" stroke-linejoin="round"/>
+      <circle cx="${last[0]}" cy="${last[1]}" r="3" fill="${sparkColor}" stroke="var(--surface)" stroke-width="1.5"/></svg>`;
+  }
+  return el(`<div class="kpi"><div class="lbl">${lbl}</div>
+    <div class="val">${fmt(v,dec)}<small>${unit}</small></div>${deltaHtml}${chipHtml}${sparkHtml}</div>`);
+}
+
+// líneas con crosshair; admite bandas (abanicos, IC) y líneas discontinuas
+function lineChart(elId, {series, bands=[], xs, yFmt, refY, note, h=250, ymin0=true, xTickEvery}){
+  const host = document.getElementById(elId); host.innerHTML="";
+  const W = Math.max(host.clientWidth||560, 320), H=h;
+  const m = {t:14, r:88, b:26, l:46};
+  const iw = W-m.l-m.r, ih = H-m.t-m.b;
+  const allVals = series.flatMap(s=>s.data).concat(bands.flatMap(b=>b.hi.concat(b.lo)));
+  const ymax = Math.max(...allVals, refY||0)*1.08;
+  const ymin = ymin0 ? 0 : Math.min(...allVals)*0.92;
+  const X = i => m.l + iw*(xs.length===1?.5:i/(xs.length-1));
+  const Y = v => m.t + ih*(1-(v-ymin)/(ymax-ymin));
+  const svg = svgEl("svg",{viewBox:`0 0 ${W} ${H}`, role:"img"});
+  niceTicks(ymax).filter(v=>v>=ymin).forEach(v=>{
+    svg.appendChild(svgEl("line",{x1:m.l,x2:W-m.r,y1:Y(v),y2:Y(v),stroke:"var(--grid)","stroke-width":1}));
+    const t = svgEl("text",{x:m.l-6,y:Y(v)+3.5,"text-anchor":"end","font-size":10.5,fill:"var(--muted)"});
+    t.textContent = v>=10000 ? fmt(v/1000)+" mil" : fmt(v); svg.appendChild(t);
+  });
+  const every = xTickEvery || Math.ceil(xs.length/9);
+  xs.forEach((x,i)=>{
+    // el último rótulo siempre va; los regulares se saltan si le quedan muy cerca
+    if(i!==xs.length-1 && (i%every!==0 || xs.length-1-i < every*0.6)) return;
+    const t = svgEl("text",{x:X(i),y:H-8,"text-anchor":"middle","font-size":10.5,fill:"var(--muted)"});
+    t.textContent = x; svg.appendChild(t);
+  });
+  bands.forEach(b=>{
+    const pts = b.hi.map((v,i)=>`${X(i+(b.offset||0))},${Y(v)}`)
+      .concat(b.lo.slice().reverse().map((v,j)=>{const i=b.lo.length-1-j; return `${X(i+(b.offset||0))},${Y(v)}`;})).join(" ");
+    svg.appendChild(svgEl("polygon",{points:pts, fill:b.color||cssVar("--s1"), opacity:b.opacity||0.12}));
+  });
+  if(refY != null){
+    svg.appendChild(svgEl("line",{x1:m.l,x2:W-m.r,y1:Y(refY),y2:Y(refY),stroke:"var(--axis)","stroke-width":1,"stroke-dasharray":"5 4"}));
+    const t = svgEl("text",{x:W-m.r-4,y:Y(refY)-4,"text-anchor":"end","font-size":10.5,fill:"var(--muted)"});
+    t.textContent = note || ""; svg.appendChild(t);
+  }
+  series.forEach(s=>{
+    const off = s.offset||0;
+    const pts = s.data.map((v,i)=>`${X(i+off)},${Y(v)}`).join(" ");
+    const attrs = {points:pts, fill:"none", stroke:s.color, "stroke-width":2,
+      "stroke-linejoin":"round","stroke-linecap":"round", opacity:s.dim?.55:1};
+    if(s.dash) attrs["stroke-dasharray"] = "6 4";
+    svg.appendChild(svgEl("polyline",attrs));
+    const li = s.data.length-1;
+    const lastY = Y(s.data[li]);
+    svg.appendChild(svgEl("circle",{cx:X(li+off),cy:lastY,r:3.5,fill:s.color,stroke:"var(--surface)","stroke-width":2}));
+    if(!s.noLabel){                                // series que terminan a media gráfica no llevan rótulo final
+      const lbl = svgEl("text",{x:W-m.r+6,y:lastY+3.5,"font-size":11,"font-weight":600,fill:"var(--ink2)"});
+      lbl.textContent = s.name; svg.appendChild(lbl);
+    }
+  });
+  // resolver colisiones de etiquetas finales: separación mínima de 13 px
+  const labels = [...svg.querySelectorAll("text")].filter(t=>+t.getAttribute("x")===W-m.r+6)
+    .sort((a,b)=>+a.getAttribute("y")-+b.getAttribute("y"));
+  for(let i=1;i<labels.length;i++){
+    const prev=+labels[i-1].getAttribute("y"), cur=+labels[i].getAttribute("y");
+    if(cur-prev<13) labels[i].setAttribute("y", prev+13);
+  }
+  const cross = svgEl("line",{y1:m.t,y2:m.t+ih,stroke:"var(--axis)","stroke-width":1,opacity:0});
+  svg.appendChild(cross);
+  svg.addEventListener("pointermove", ev=>{
+    const r = svg.getBoundingClientRect();
+    const px = (ev.clientX-r.left)*(W/r.width);
+    const i = Math.round((px-m.l)/iw*(xs.length-1));
+    if(i<0||i>=xs.length){ cross.setAttribute("opacity",0); hideTip(); return; }
+    cross.setAttribute("x1",X(i)); cross.setAttribute("x2",X(i)); cross.setAttribute("opacity",1);
+    const rows = series.filter(s=>{const j=i-(s.offset||0); return j>=0 && j<s.data.length;})
+      .map(s=>({color:s.color, name:s.name, value:yFmt(s.data[i-(s.offset||0)])}));
+    showTip(ev.clientX, ev.clientY, xs[i], rows);
+  });
+  svg.addEventListener("pointerleave", ()=>{ cross.setAttribute("opacity",0); hideTip(); });
+  host.appendChild(svg);
+}
+
+// mancuernas (dumbbell): un par de puntos unidos por línea, por categoría
+function dumbbellChart(elId, {items, aName, bName, aColor, bColor, vFmt, arrow=false, h}){
+  const host = document.getElementById(elId); host.innerHTML="";
+  const W = Math.max(host.clientWidth||520, 320);
+  const row = 22, m = {t:6, r:56, b:20, l:118};
+  const H = h || items.length*row + m.t + m.b;
+  const iw = W-m.l-m.r;
+  const vmax = Math.max(...items.flatMap(it=>[it.a,it.b]))*1.06;
+  const svg = svgEl("svg",{viewBox:`0 0 ${W} ${H}`, role:"img"});
+  const X = v => m.l + iw*v/vmax;
+  items.forEach((it,i)=>{
+    const y = m.t + i*row + row/2;
+    const lbl = svgEl("text",{x:m.l-8,y:y+3.5,"text-anchor":"end","font-size":11,fill:"var(--ink2)"});
+    lbl.textContent = it.name.length>15 ? it.name.slice(0,14)+"…" : it.name; svg.appendChild(lbl);
+    svg.appendChild(svgEl("line",{x1:X(it.a),x2:X(it.b),y1:y,y2:y,stroke:"var(--axis)","stroke-width":1.5}));
+    if(arrow){                                     // flecha hacia el valor b (ajustada)
+      const dir = it.b>=it.a ? 1 : -1;
+      svg.appendChild(svgEl("path",{d:`M ${X(it.b)-6*dir} ${y-3.5} L ${X(it.b)} ${y} L ${X(it.b)-6*dir} ${y+3.5}`,
+        fill:"none", stroke:"var(--axis)", "stroke-width":1.5, "stroke-linecap":"round"}));
+    }
+    svg.appendChild(svgEl("circle",{cx:X(it.a),cy:y,r:4.5,fill:aColor,stroke:"var(--surface)","stroke-width":2}));
+    svg.appendChild(svgEl("circle",{cx:X(it.b),cy:y,r:4.5,fill:bColor,stroke:"var(--surface)","stroke-width":2}));
+    const hit = svgEl("rect",{x:0,y:y-row/2,width:W,height:row,fill:"transparent"});
+    hit.addEventListener("pointermove", ev=>showTip(ev.clientX,ev.clientY,it.name,[
+      {color:aColor, name:aName, value:vFmt(it.a)},
+      {color:bColor, name:bName, value:vFmt(it.b)},
+      {name:"diferencia", value:vFmt(Math.abs(it.b-it.a))},
+    ]));
+    hit.addEventListener("pointerleave", hideTip);
+    svg.appendChild(hit);
+  });
+  niceTicks(vmax,4).forEach(v=>{
+    const t = svgEl("text",{x:X(v),y:H-5,"text-anchor":"middle","font-size":10,fill:"var(--muted)"});
+    t.textContent = fmt(v,0); svg.appendChild(t);
+  });
+  host.appendChild(svg);
+}
+
+// mosaico de El Salvador (3×7); value(dept) → celda coloreada con rampa azul
+function tileMap(hostId, {values, fmtV, legLo, legHi, legBar}){
+  const host = document.getElementById(hostId); host.innerHTML="";
+  const lo = Math.min(...values.map(v=>v.v)), hi = Math.max(...values.map(v=>v.v));
+  const stops = seqRamp(SEQ_BLUE);
+  const grid = {}; values.forEach(v=>grid[v.d.r+","+v.d.c]=v);
+  for(let r=0;r<3;r++) for(let c=0;c<7;c++){
+    const cell = grid[r+","+c];
+    if(!cell){ host.appendChild(el(`<div class="tile blank"></div>`)); continue; }
+    const t = (cell.v-lo)/((hi-lo)||1);
+    const bg = ramp(stops, t);
+    const ink = luminance(bg)>0.52 ? "#101418" : "#ffffff";
+    const tile = el(`<div class="tile${state.depto&&state.depto.id===cell.d.id?" sel":""}" style="background:${bg};color:${ink}" role="button" tabindex="0" aria-label="${cell.d.nombre}: ${fmtV(cell.v)}">
+      <span class="ab">${cell.d.id}</span><span class="tv">${fmt(cell.v,0)}</span></div>`);
+    tile.addEventListener("click", ()=>{
+      state.depto = (state.depto && state.depto.id===cell.d.id) ? null : cell.d;
+      document.getElementById("f-depto").value = state.depto ? state.depto.id : "";
+      renderAll();
+    });
+    tile.addEventListener("pointermove", ev=>showTip(ev.clientX,ev.clientY,cell.d.nombre,
+      [{value:fmtV(cell.v), name:""}].concat(cell.extra||[])));
+    tile.addEventListener("pointerleave", hideTip);
+    host.appendChild(tile);
+  }
+  document.getElementById(legLo).textContent = fmt(lo,0);
+  document.getElementById(legHi).textContent = fmt(hi,0);
+  document.getElementById(legBar).style.background = `linear-gradient(90deg, ${stops[0]}, ${stops[3]}, ${stops[6]})`;
+}
+/* ═══════════ BLOQUE E1 · PANORAMA + SECCIONES 1 Y 2 ═══════════ */
+
+const state = {anio:2025, sexo:"T", depto:null};
+const sexoTxt  = () => state.sexo==="T" ? "ambos sexos" : (state.sexo==="H" ? "hombres" : "mujeres");
+const ambitoTxt = () => state.depto ? state.depto.nombre : "todo el país";
+const spark14 = getter => YEARS.slice(-14).map(getter);
+
+// ── Panorama: cinco cifras nacionales ──
+function renderPanorama(){
+  const y = state.anio, sx = state.sexo, dp = state.depto;
+  const now = aggregate(y,sx,dp), prev = y>2000 ? aggregate(y-1,sx,dp) : null;
+  const host = document.getElementById("kpi-pan"); host.innerHTML="";
+  const q = q3070(y,sx,dp)*100, q15 = q3070(2015,sx,dp)*100, meta34 = q15*2/3;
+  [
+    kpiTile({lbl:"Defunciones totales", v:sumDeaths(now), unit:"", dec:0,
+      pv: prev?sumDeaths(prev):null, goodUp:false, spark:spark14(yy=>sumDeaths(aggregate(yy,sx,dp)))}),
+    kpiTile({lbl:"Tasa ajustada de mortalidad", v:adjRate(now), unit:"por 100 mil", dec:1,
+      pv: prev?adjRate(prev):null, goodUp:false, spark:spark14(yy=>adjRate(aggregate(yy,sx,dp)))}),
+    kpiTile({lbl:"Esperanza de vida al nacer", v:lifeExpectancy(now), unit:"años", dec:1,
+      pv: prev?lifeExpectancy(prev):null, goodUp:true, spark:spark14(yy=>lifeExpectancy(aggregate(yy,sx,dp)))}),
+    kpiTile({lbl:"Razón de mortalidad materna", v:rmm(y,dp), unit:"por 100 mil NV", dec:1,
+      pv:rmm(y-1,dp), goodUp:false, spark:spark14(yy=>rmm(yy,dp)),
+      chip:{cls: rmm(y,dp)<70?"good":"crit", txt: rmm(y,dp)<70?"✓ meta ODS < 70":"✗ sobre meta ODS"}}),
+    kpiTile({lbl:"Prob. de morir 30–70 (ENT)", v:q, unit:"%", dec:1,
+      pv:q3070(y-1,sx,dp)*100, goodUp:false, spark:spark14(yy=>q3070(yy,sx,dp)*100),
+      chip:{cls: q<=meta34?"good":(q<=meta34*1.18?"warn":"serious"),
+            txt: q<=meta34?"✓ meta 2030 alcanzada":`meta 2030: ${fmt(meta34,1)} %`}}),
+  ].forEach(k=>host.appendChild(k));
+}
+
+// ── Sección 1 · ENT prematura ──
+const ENT_META = [
+  {id:"cardio", nombre:"Cardiovasculares"}, {id:"cancer", nombre:"Tumores malignos"},
+  {id:"diab", nombre:"Diabetes"}, {id:"repc", nombre:"Respiratorias crónicas"},
+];
+function renderENT(){
+  const y = state.anio, sx = state.sexo, dp = state.depto;
+  const cur = entPremature(y,sx,dp);
+  const prev = entPremature(y-1,sx,dp);
+  const totENT = ENT_META.reduce((s,e)=>s+cur.out[e.id],0);
+  const kh = document.getElementById("kpi-ent"); kh.innerHTML="";
+  const q = q3070(y,sx,dp)*100;
+  [
+    kpiTile({lbl:"Prob. de morir entre 30 y 70 por ENT", v:q, unit:"%", dec:1,
+      pv:q3070(y-1,sx,dp)*100, goodUp:false, spark:spark14(yy=>q3070(yy,sx,dp)*100)}),
+    kpiTile({lbl:"Defunciones prematuras por ENT (30–69)", v:totENT, unit:"", dec:0,
+      pv:ENT_META.reduce((s,e)=>s+prev.out[e.id],0), goodUp:false,
+      spark:spark14(yy=>{const e=entPremature(yy,sx,dp); return ENT_META.reduce((s,x)=>s+e.out[x.id],0);})}),
+    kpiTile({lbl:"AVPP por ENT (años perdidos < 75)", v:cur.avppENT, unit:"años", dec:0,
+      pv:prev.avppENT, goodUp:false, spark:spark14(yy=>entPremature(yy,sx,dp).avppENT)}),
+    kpiTile({lbl:"Peso de las ENT en las muertes 30–69", v:totENT/cur.tot3069*100, unit:"%", dec:1,
+      pv:null, spark:spark14(yy=>{const e=entPremature(yy,sx,dp);
+        return ENT_META.reduce((s,x)=>s+e.out[x.id],0)/e.tot3069*100;})}),
+  ].forEach(k=>kh.appendChild(k));
+
+  // pequeños múltiplos: una ENT por panel, misma escala → comparables de verdad
+  document.getElementById("sub-entmult").textContent =
+    `Defunciones 30–69 por año, 2000–2025 · ${sexoTxt()} · ${ambitoTxt()} · misma escala en los cuatro paneles`;
+  const seriesByEnt = ENT_META.map(e => ({e, data: YEARS.map(yy=>entPremature(yy,sx,dp).out[e.id])}));
+  const vmax = Math.max(...seriesByEnt.flatMap(s=>s.data))*1.1;
+  const host = document.getElementById("ch-entmult"); host.innerHTML="";
+  const W = Math.max(host.clientWidth||520,320), cols=2, pw=(W-16)/cols, ph=120, H=ph*2+34;
+  const svg = svgEl("svg",{viewBox:`0 0 ${W} ${H}`, role:"img"});
+  seriesByEnt.forEach((s,si)=>{
+    const px = (si%cols)*(pw+16), py = Math.floor(si/cols)*(ph+14);
+    const m = {t:22,r:44,b:6,l:10};
+    const iw = pw-m.l-m.r, ih = ph-m.t-m.b;
+    const X = i => px+m.l+iw*i/(YEARS.length-1);
+    const Y = v => py+m.t+ih*(1-v/vmax);
+    const ttl = svgEl("text",{x:px+m.l,y:py+13,"font-size":11.5,"font-weight":600,fill:"var(--ink2)"});
+    ttl.textContent = s.e.nombre; svg.appendChild(ttl);
+    // área al 10 % + línea 2 px (una serie por panel → un solo color)
+    const area = s.data.map((v,i)=>`${X(i)},${Y(v)}`).join(" ") + ` ${X(YEARS.length-1)},${Y(0)} ${X(0)},${Y(0)}`;
+    svg.appendChild(svgEl("polygon",{points:area, fill:cssVar("--s1"), opacity:.10}));
+    svg.appendChild(svgEl("polyline",{points:s.data.map((v,i)=>`${X(i)},${Y(v)}`).join(" "),
+      fill:"none", stroke:"var(--s1)","stroke-width":2,"stroke-linejoin":"round"}));
+    const lv = s.data[s.data.length-1];
+    svg.appendChild(svgEl("circle",{cx:X(YEARS.length-1),cy:Y(lv),r:3,fill:"var(--s1)",stroke:"var(--surface)","stroke-width":1.5}));
+    const val = svgEl("text",{x:X(YEARS.length-1)+6,y:Y(lv)+3.5,"font-size":10.5,"font-weight":600,fill:"var(--ink)"});
+    val.textContent = fmt(Math.round(lv)); svg.appendChild(val);
+    const hit = svgEl("rect",{x:px,y:py,width:pw,height:ph,fill:"transparent"});
+    hit.addEventListener("pointermove", ev=>{
+      const r = svg.getBoundingClientRect();
+      const rx = (ev.clientX-r.left)*(W/r.width)-px-m.l;
+      const i = Math.max(0,Math.min(YEARS.length-1,Math.round(rx/iw*(YEARS.length-1))));
+      showTip(ev.clientX,ev.clientY,`${s.e.nombre} · ${YEARS[i]}`,
+        [{color:cssVar("--s1"),name:"defunciones 30–69",value:fmt(Math.round(s.data[i]))}]);
+    });
+    hit.addEventListener("pointerleave", hideTip);
+    svg.appendChild(hit);
+  });
+  host.appendChild(svg);
+  registerTable("entmult",["Año",...ENT_META.map(e=>e.nombre)],
+    YEARS.map((yy,i)=>[yy,...seriesByEnt.map(s=>fmt(Math.round(s.data[i])))]));
+
+  // mancuernas: brecha mujeres → hombres por departamento
+  document.getElementById("leg-entdumb").innerHTML =
+    `<span class="li"><span class="lsw" style="background:var(--s2);border-radius:50%"></span>Mujeres</span>
+     <span class="li"><span class="lsw" style="background:var(--s1);border-radius:50%"></span>Hombres</span>`;
+  const items = DEPTS.map(d=>({name:d.nombre, a:q3070(y,"M",d)*100, b:q3070(y,"H",d)*100}))
+    .sort((a,b)=>b.b-a.b);
+  dumbbellChart("ch-entdumb",{items, aName:"mujeres", bName:"hombres",
+    aColor:cssVar("--s2"), bColor:cssVar("--s1"), vFmt:v=>fmt(v,1)+" %"});
+  document.getElementById("sub-entdumb").textContent =
+    `Probabilidad de morir entre 30 y 70 por ENT, ${y} · en todos los departamentos los hombres cargan el riesgo mayor`;
+  registerTable("entdumb",["Departamento","Mujeres %","Hombres %","Brecha"],
+    items.map(it=>[it.name,fmt(it.a,1),fmt(it.b,1),fmt(it.b-it.a,1)]));
+}
+
+// ── Sección 2 · Mortalidad materna ──
+function renderMaterna(){
+  const y = state.anio;
+  const recs = maternalDeaths(y);
+  const nv = births(y,null);
+  const kh = document.getElementById("kpi-mat"); kh.innerHTML="";
+  [
+    kpiTile({lbl:"Razón de mortalidad materna", v:rmm(y,null), unit:"por 100 mil NV", dec:1,
+      pv:rmm(y-1,null), goodUp:false, spark:spark14(yy=>rmm(yy,null)),
+      chip:{cls:rmm(y,null)<70?"good":"crit", txt:rmm(y,null)<70?"✓ meta ODS < 70":"✗ sobre meta"}}),
+    kpiTile({lbl:"Muertes maternas del año", v:recs.length, unit:"", dec:0,
+      pv:maternalDeaths(y-1).length, goodUp:false, spark:spark14(yy=>maternalDeaths(yy).length)}),
+    kpiTile({lbl:"Nacidos vivos", v:nv, unit:"", dec:0, pv:births(y-1,null), goodUp:true,
+      spark:spark14(yy=>births(yy,null))}),
+    kpiTile({lbl:"Parto institucional", v:partoInst(y), unit:"%", dec:1, pv:partoInst(y-1), goodUp:true,
+      spark:spark14(yy=>partoInst(yy))}),
+  ].forEach(k=>kh.appendChild(k));
+
+  // serie RMM con banda de error estándar (Poisson) y meta ODS como referencia
+  const serie = YEARS.map(yy=>rmm(yy,null));
+  const se = YEARS.map(yy=>{ const n = Math.max(rmm(yy,null)*births(yy,null)/1e5, 4);
+    return 1.96 * rmm(yy,null)/Math.sqrt(n); });
+  document.getElementById("leg-rmm").innerHTML =
+    `<span class="li"><span class="lk" style="background:var(--s1)"></span>RMM nacional</span>
+     <span class="li"><span class="lsw" style="background:var(--s1);opacity:.2"></span>±1,96 EE</span>
+     <span class="li"><span class="lk" style="background:var(--axis)"></span>Meta ODS 70</span>`;
+  lineChart("ch-rmm",{
+    series:[{name:"RMM", color:"var(--s1)", data:serie}],
+    bands:[{hi:serie.map((v,i)=>v+se[i]), lo:serie.map((v,i)=>Math.max(v-se[i],0)), color:cssVar("--s1"), opacity:.14}],
+    xs:YEARS, yFmt:v=>fmt(v,1)+" por 100 mil NV", refY:70, note:"meta ODS 3.1"});
+  registerTable("rmm",["Año","RMM","IC inferior","IC superior"],
+    YEARS.map((yy,i)=>[yy,fmt(serie[i],1),fmt(Math.max(serie[i]-se[i],0),1),fmt(serie[i]+se[i],1)]));
+
+  // enjambre: cada punto una muerte materna (mes × edad, color = grupo de causa)
+  document.getElementById("sub-swarm").textContent =
+    `${recs.length} muertes maternas en ${y} · posición: mes y edad · color: grupo de causa · pase el cursor por cada punto`;
+  document.getElementById("leg-swarm").innerHTML = MCAUSES.map(c=>
+    `<span class="li"><span class="lsw" style="background:${c.color};border-radius:50%"></span>${c.nombre}</span>`).join("");
+  const host = document.getElementById("ch-swarm"); host.innerHTML="";
+  const W = Math.max(host.clientWidth||520,320), H = 240;
+  const m = {t:10,r:14,b:26,l:34};
+  const iw = W-m.l-m.r, ih = H-m.t-m.b;
+  const svg = svgEl("svg",{viewBox:`0 0 ${W} ${H}`, role:"img"});
+  [15,25,35,45].forEach(a=>{
+    const yy = m.t+ih*(1-(a-13)/(47-13));
+    svg.appendChild(svgEl("line",{x1:m.l,x2:W-m.r,y1:yy,y2:yy,stroke:"var(--grid)","stroke-width":1}));
+    const t = svgEl("text",{x:m.l-6,y:yy+3.5,"text-anchor":"end","font-size":10,fill:"var(--muted)"});
+    t.textContent = a; svg.appendChild(t);
+  });
+  const MESES = ["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"];
+  MESES.forEach((mn,i)=>{
+    const t = svgEl("text",{x:m.l+iw*(i+0.5)/12,y:H-8,"text-anchor":"middle","font-size":10,fill:"var(--muted)"});
+    t.textContent = mn; svg.appendChild(t);
+  });
+  const eje = svgEl("text",{x:10,y:m.t+2,"font-size":10,fill:"var(--muted)"});
+  eje.textContent = "edad"; svg.appendChild(eje);
+  const rnd = mulberry32(hashStr("jit"+y));
+  recs.forEach(rec=>{
+    const jx = (rnd()-0.5)*iw/12*0.55, jy = (rnd()-0.5)*6;
+    const cx = m.l + iw*(rec.mes-0.5)/12 + jx;
+    const cy = m.t + ih*(1-(rec.edad-13)/(47-13)) + jy;
+    const dot = svgEl("circle",{cx,cy,r:5.5,fill:rec.causa.color,stroke:"var(--surface)","stroke-width":2});
+    dot.addEventListener("pointermove", ev=>showTip(ev.clientX,ev.clientY,`${MESES[rec.mes-1]} de ${y}`,[
+      {color:rec.causa.color, name:rec.causa.nombre, value:rec.edad+" años"},
+      {name:rec.dep.nombre, value:""},
+    ]));
+    dot.addEventListener("pointerleave", hideTip);
+    svg.appendChild(dot);
+  });
+  host.appendChild(svg);
+  const teen = recs.filter(r=>r.edad<20).length;
+  document.getElementById("ins-swarm").textContent =
+    `Con cifras tan pequeñas, cada caso amerita auditoría individual (metodología RAMOS). ` +
+    `${teen} de ${recs.length} fueron adolescentes (${fmt(teen/recs.length*100,0)} %): el embarazo adolescente sigue siendo el flanco abierto.`;
+  registerTable("swarm",["Mes","Edad","Causa","Departamento"],
+    recs.slice().sort((a,b)=>a.mes-b.mes).map(r=>[MESES[r.mes-1], r.edad+" años", r.causa.nombre, r.dep.nombre]));
+}
+/* ═══════════ BLOQUE E2 · SECCIONES 3–6 ═══════════ */
+
+// ── Sección 3 · Incidencia ──
+function renderIncidencia(){
+  const y = state.anio, dp = state.depto;
+  const kh = document.getElementById("kpi-inc"); kh.innerHTML="";
+  const dgAnual = (yy)=>{ let s=0; for(let w=1;w<=52;w++) s+=dengueWeek(yy,w,dp); return s; };
+  const dgRate = (yy)=> dgAnual(yy)/(popTotal(Math.min(yy,2025))*(dp?dp.peso:1))*1e5;
+  const epi = !!DENGUE_EPI[y];
+  [
+    kpiTile({lbl:"Dengue: casos del año", v:dgAnual(y), unit:"", dec:0,
+      pv:dgAnual(y-1), goodUp:false, spark:spark14(yy=>dgAnual(yy)),
+      chip: epi ? {cls:"crit", txt:"⚠ año epidémico"} : {cls:"good", txt:"✓ año no epidémico"}}),
+    kpiTile({lbl:"Dengue: incidencia anual", v:dgRate(y), unit:"por 100 mil", dec:1,
+      pv:dgRate(y-1), goodUp:false, spark:spark14(yy=>dgRate(yy))}),
+    kpiTile({lbl:"ERC: incidencia en adultos", v:ercIncidence(y,dp), unit:"por 100 mil", dec:0,
+      pv:ercIncidence(y-1,dp), goodUp:false, spark:spark14(yy=>ercIncidence(yy,dp)),
+      chip:(dp&&dp.erc>=1.9)?{cls:"serious", txt:"⚠ zona Bajo Lempa"}:null}),
+    kpiTile({lbl:"Diabetes: diagnósticos nuevos", v:diabIncidence(y,dp), unit:"por 100 mil", dec:0,
+      pv:diabIncidence(y-1,dp), goodUp:false, spark:spark14(yy=>diabIncidence(yy,dp))}),
+  ].forEach(k=>kh.appendChild(k));
+
+  // heatmap semana × año (2010–2025) en rampa naranja (segundo contexto secuencial)
+  const HYEARS = []; for(let yy=2010; yy<=2025; yy++) HYEARS.push(yy);
+  const cv = document.getElementById("ch-denguehm");
+  const cssW = cv.parentElement.clientWidth || 900, H = 300, dpr = window.devicePixelRatio||1;
+  cv.width = cssW*dpr; cv.height = H*dpr; cv.style.height = H+"px";
+  const ctx = cv.getContext("2d"); ctx.scale(dpr,dpr);
+  const m = {t:6,r:10,b:24,l:44};
+  const iw = cssW-m.l-m.r, ih = H-m.t-m.b;
+  const cw = iw/52, chh = ih/HYEARS.length;
+  const stops = seqRamp(SEQ_ORANGE);
+  let vmax = 0; const cells = [];
+  HYEARS.forEach((yy,yi)=>{ for(let w=1;w<=52;w++){ const v = dengueWeek(yy,w,dp); vmax=Math.max(vmax,v); cells.push({yy,yi,w,v}); }});
+  ctx.clearRect(0,0,cssW,H);
+  cells.forEach(c=>{
+    ctx.fillStyle = ramp(stops, Math.sqrt(c.v/vmax));      // raíz: realza la temporada normal
+    ctx.fillRect(m.l+(c.w-1)*cw, m.t+c.yi*chh, Math.ceil(cw)+.5, Math.ceil(chh)-1);
+  });
+  ctx.fillStyle = cssVar("--muted"); ctx.font = "10.5px system-ui";
+  ctx.textAlign="right"; HYEARS.forEach((yy,yi)=>ctx.fillText(yy, m.l-6, m.t+(yi+.6)*chh+3));
+  ctx.textAlign="center"; [1,10,20,30,40,50].forEach(w=>ctx.fillText("S"+w, m.l+(w-.5)*cw, H-7));
+  document.getElementById("dengue-bar").style.background = `linear-gradient(90deg, ${stops[0]}, ${stops[3]}, ${stops[6]})`;
+  document.getElementById("dengue-max").textContent = fmt(Math.round(vmax));
+  cv.onpointermove = ev=>{
+    const r = cv.getBoundingClientRect();
+    const x = ev.clientX-r.left, yy_ = ev.clientY-r.top;
+    const w = Math.floor((x-m.l)/cw)+1, yi = Math.floor((yy_-m.t)/chh);
+    if(w<1||w>52||yi<0||yi>=HYEARS.length){ hideTip(); return; }
+    showTip(ev.clientX,ev.clientY,`${HYEARS[yi]} · semana ${w}`,
+      [{value:fmt(Math.round(dengueWeek(HYEARS[yi],w,dp))), name:"casos"}]);
+  };
+  cv.onpointerleave = hideTip;
+  registerTable("denguehm",["Año","Casos totales","Incidencia por 100 mil","¿Epidémico?"],
+    HYEARS.map(yy=>[yy, fmt(Math.round(dgAnual(yy))), fmt(dgAnual(yy)/(popTotal(Math.min(yy,2025))*(dp?dp.peso:1))*1e5,1), DENGUE_EPI[yy]?"sí":"no"]));
+
+  // corredor endémico 2026 (nacional): zonas de cuartiles + línea del año en curso
+  const cor = corredorDengue();
+  renderCorredor(cor);
+
+  // mapa de incidencia de ERC
+  document.getElementById("sub-erc").textContent = `Casos nuevos por 100.000 adultos, ${y} · clic para filtrar el tablero`;
+  tileMap("ch-ercmap",{
+    values: DEPTS.map(d=>({d, v:ercIncidence(y,d),
+      extra:[{value:fmt(prevalenceAdult(CONDS[3],y,"T",d),1)+" %", name:"prevalencia ERC adultos"}]})),
+    fmtV: v=>fmt(v,0)+" por 100 mil adultos", legLo:"erc-lo", legHi:"erc-hi", legBar:"erc-bar"});
+}
+function renderCorredor(cor){
+  const host = document.getElementById("ch-corredor"); host.innerHTML="";
+  const W = Math.max(host.clientWidth||520,320), H = 250;
+  const m = {t:12,r:64,b:26,l:40};
+  const iw = W-m.l-m.r, ih = H-m.t-m.b;
+  const vmax = Math.max(...cor.q3, ...cor.actual)*1.25;
+  const X = w => m.l + iw*(w-1)/51;
+  const Y = v => m.t + ih*(1-v/vmax);
+  const svg = svgEl("svg",{viewBox:`0 0 ${W} ${H}`, role:"img"});
+  // zonas apiladas del corredor (colores de estado con opacidad suave)
+  const zone = (loArr, hiArr, color, op) => {
+    const pts = hiArr.map((v,i)=>`${X(i+1)},${Y(v)}`)
+      .concat(loArr.slice().reverse().map((v,j)=>{const i=loArr.length-1-j;return `${X(i+1)},${Y(v)}`;})).join(" ");
+    svg.appendChild(svgEl("polygon",{points:pts, fill:color, opacity:op}));
+  };
+  const zeros = new Array(52).fill(0), tops = new Array(52).fill(vmax);
+  zone(zeros, cor.q1, cssVar("--good"), .10);
+  zone(cor.q1, cor.q2, cssVar("--good"), .04);
+  zone(cor.q2, cor.q3, cssVar("--warn"), .13);
+  zone(cor.q3, tops, cssVar("--crit"), .09);
+  // etiquetas de zona al margen derecho, con resolución de colisiones (mín. 13 px)
+  const zlabels = [["éxito",(cor.q1[40])/2],["seguridad",(cor.q1[40]+cor.q2[40])/2],
+                   ["alerta",(cor.q2[40]+cor.q3[40])/2],["epidemia",(cor.q3[40]+vmax)/2]]
+    .map(([txt,v])=>({txt, y:Y(v)+3.5})).sort((a,b)=>a.y-b.y);
+  for(let i=zlabels.length-2; i>=0; i--)            // de abajo hacia arriba: separa 13 px
+    if(zlabels[i+1].y - zlabels[i].y < 13) zlabels[i].y = zlabels[i+1].y - 13;
+  zlabels.forEach(z=>{
+    const t = svgEl("text",{x:W-m.r+6,y:z.y,"font-size":10.5,fill:"var(--muted)"});
+    t.textContent = z.txt; svg.appendChild(t);
+  });
+  niceTicks(vmax,4).forEach(v=>{
+    const t = svgEl("text",{x:m.l-6,y:Y(v)+3.5,"text-anchor":"end","font-size":10,fill:"var(--muted)"});
+    t.textContent = fmt(v,0); svg.appendChild(t);
+  });
+  [1,10,20,30,40,50].forEach(w=>{
+    const t = svgEl("text",{x:X(w),y:H-8,"text-anchor":"middle","font-size":10.5,fill:"var(--muted)"});
+    t.textContent = "S"+w; svg.appendChild(t);
+  });
+  // mediana histórica de referencia + línea del año en curso
+  svg.appendChild(svgEl("polyline",{points:cor.q2.map((v,i)=>`${X(i+1)},${Y(v)}`).join(" "),
+    fill:"none", stroke:"var(--axis)","stroke-width":1}));
+  svg.appendChild(svgEl("polyline",{points:cor.actual.map((v,i)=>`${X(i+1)},${Y(v)}`).join(" "),
+    fill:"none", stroke:"var(--ink)","stroke-width":2,"stroke-linejoin":"round"}));
+  const li = cor.actual.length-1;
+  svg.appendChild(svgEl("circle",{cx:X(li+1),cy:Y(cor.actual[li]),r:3.5,fill:"var(--ink)",stroke:"var(--surface)","stroke-width":2}));
+  document.getElementById("leg-corredor").innerHTML =
+    `<span class="li"><span class="lk" style="background:var(--ink)"></span>2026 (a semana 31)</span>
+     <span class="li"><span class="lk" style="background:var(--axis)"></span>Mediana histórica</span>
+     <span class="li"><span class="lsw" style="background:var(--warn);opacity:.4"></span>Alerta</span>
+     <span class="li"><span class="lsw" style="background:var(--crit);opacity:.35"></span>Epidemia</span>`;
+  const cross = svgEl("line",{y1:m.t,y2:m.t+ih,stroke:"var(--axis)","stroke-width":1,opacity:0});
+  svg.appendChild(cross);
+  svg.addEventListener("pointermove", ev=>{
+    const r = svg.getBoundingClientRect();
+    const px = (ev.clientX-r.left)*(W/r.width);
+    const w = Math.max(1, Math.min(52, Math.round((px-m.l)/iw*51)+1));
+    cross.setAttribute("x1",X(w)); cross.setAttribute("x2",X(w)); cross.setAttribute("opacity",1);
+    const rows = [{name:"mediana histórica", color:cssVar("--axis"), value:fmt(cor.q2[w-1],0)}];
+    if(w<=cor.actual.length){
+      const v = cor.actual[w-1];
+      const zona = v>cor.q3[w-1] ? "epidemia" : v>cor.q2[w-1] ? "alerta" : v>cor.q1[w-1] ? "seguridad" : "éxito";
+      rows.unshift({name:"2026 · zona de "+zona, color:cssVar("--ink"), value:fmt(v,0)});
+    }
+    showTip(ev.clientX,ev.clientY,"Semana "+w, rows);
+  });
+  svg.addEventListener("pointerleave", ()=>{cross.setAttribute("opacity",0); hideTip();});
+  host.appendChild(svg);
+  registerTable("corredor",["Semana","Q1","Mediana","Q3","2026"],
+    cor.q2.map((_,i)=>[i+1,fmt(cor.q1[i],0),fmt(cor.q2[i],0),fmt(cor.q3[i],0), i<cor.actual.length?fmt(cor.actual[i],0):"—"]));
+}
+
+// ── Sección 4 · Prevalencia ──
+function renderPrevalencia(){
+  const y = state.anio, sx = state.sexo, dp = state.depto;
+  document.getElementById("sub-arrays").textContent =
+    `Población adulta (20+), ${y} · ${sexoTxt()} · ${ambitoTxt()} · cada punto es una persona de cien`;
+  const host = document.getElementById("ch-arrays"); host.innerHTML="";
+  const rowsT = [];
+  CONDS.forEach(c=>{
+    const v = prevalenceAdult(c,y,sx,dp);
+    const v15 = prevalenceAdult(c,2015,sx,dp);
+    const n = Math.round(v);
+    let dots = "";
+    for(let i=0;i<100;i++) dots += `<i class="${i<n?"on":""}" style="${i<n?`background:${c.color};`:""}"></i>`;
+    const d = v-v15;
+    host.appendChild(el(`<div class="array">
+      <div class="an">${c.nombre}</div>
+      <div class="ap" style="color:${c.color}">${fmt(v,1)}<small> %</small></div>
+      <div class="dotgrid" role="img" aria-label="${c.nombre}: ${fmt(v,1)} % de los adultos">${dots}</div>
+      <div class="ad" style="color:${d>=0?"var(--delta-bad)":"var(--delta-good)"}">${d>=0?"▲":"▼"} ${fmt(Math.abs(d),1)} pts <span>vs. 2015</span></div>
+    </div>`));
+    rowsT.push([c.nombre, fmt(v,1)+" %", fmt(v15,1)+" %", (d>=0?"+":"")+fmt(d,1)+" pts"]);
+  });
+  registerTable("arrays",["Condición","Prevalencia "+y,"Prevalencia 2015","Cambio"], rowsT);
+
+  // prevalencia por edad: 4 series (mismos colores que las matrices)
+  const edades = AGES.filter(g=>g.mid>=20 && g.mid<=85);
+  document.getElementById("sub-prevedad").textContent =
+    `Prevalencia por grupo de edad, ${y} · ${sexoTxt()} · ${ambitoTxt()}`;
+  document.getElementById("leg-prevedad").innerHTML = CONDS.map(c=>
+    `<span class="li"><span class="lk" style="background:${c.color}"></span>${c.nombre}</span>`).join("");
+  lineChart("ch-prevedad",{
+    series: CONDS.map(c=>({name:c.short, color:c.color,
+      data: edades.map(g=>prevalence(c,y,sx,dp,g.mid)*100)})),
+    xs: edades.map(g=>g.label), yFmt:v=>fmt(v,1)+" %", h:260, xTickEvery:2});
+  registerTable("prevedad",["Edad",...CONDS.map(c=>c.nombre)],
+    edades.map(g=>[g.label,...CONDS.map(c=>fmt(prevalence(c,y,sx,dp,g.mid)*100,1)+" %")]));
+}
+
+// ── Sección 5 · Tasa ajustada ──
+function renderAjuste(){
+  const y = state.anio, sx = state.sexo, dp = state.depto;
+  const now = aggregate(y,sx,dp);
+  const br = crudeRate(now), aj = adjRate(now);
+  const sh = ageShareNorm(y);
+  const p60 = AGES.reduce((s,g,gi)=>g.mid>=60?s+sh[gi]:s,0)*100;
+  const kh = document.getElementById("kpi-aj"); kh.innerHTML="";
+  [
+    kpiTile({lbl:"Tasa bruta", v:br, unit:"por 100 mil", dec:1,
+      pv:crudeRate(aggregate(y-1,sx,dp)), goodUp:false, spark:spark14(yy=>crudeRate(aggregate(yy,sx,dp))), sparkColor:"var(--s2)"}),
+    kpiTile({lbl:"Tasa ajustada por edad", v:aj, unit:"por 100 mil", dec:1,
+      pv:adjRate(aggregate(y-1,sx,dp)), goodUp:false, spark:spark14(yy=>adjRate(aggregate(yy,sx,dp)))}),
+    kpiTile({lbl:"Brecha por estructura etaria", v:br-aj, unit:"por 100 mil", dec:1,
+      pv:null, spark:spark14(yy=>{const r=aggregate(yy,sx,dp); return crudeRate(r)-adjRate(r);}),
+      chip:{cls:"warn", txt:"lo que aporta el envejecimiento"}}),
+    kpiTile({lbl:"Población de 60 años o más", v:p60, unit:"%", dec:1,
+      pv:null, spark:spark14(yy=>{const s2=ageShareNorm(yy); return AGES.reduce((s,g,gi)=>g.mid>=60?s+s2[gi]:s,0)*100;}), goodUp:true}),
+  ].forEach(k=>kh.appendChild(k));
+
+  document.getElementById("sub-ajlineas").textContent =
+    `Por 100.000 habitantes · ${sexoTxt()} · ${ambitoTxt()} · estándar OMS`;
+  document.getElementById("leg-ajlineas").innerHTML =
+    `<span class="li"><span class="lk" style="background:var(--s2)"></span>Tasa bruta</span>
+     <span class="li"><span class="lk" style="background:var(--s1)"></span>Tasa ajustada</span>`;
+  lineChart("ch-ajlineas",{
+    series:[
+      {name:"Bruta", color:"var(--s2)", data:YEARS.map(yy=>crudeRate(aggregate(yy,sx,dp)))},
+      {name:"Ajustada", color:"var(--s1)", data:YEARS.map(yy=>adjRate(aggregate(yy,sx,dp)))},
+    ], xs:YEARS, yFmt:v=>fmt(v,1)+" por 100 mil"});
+  registerTable("ajlineas",["Año","Bruta","Ajustada","Brecha"],
+    YEARS.map(yy=>{const r=aggregate(yy,sx,dp); return [yy,fmt(crudeRate(r),1),fmt(adjRate(r),1),fmt(crudeRate(r)-adjRate(r),1)];}));
+
+  document.getElementById("leg-ajdumb").innerHTML =
+    `<span class="li"><span class="lsw" style="background:var(--s2);border-radius:50%"></span>Bruta</span>
+     <span class="li"><span class="lsw" style="background:var(--s1);border-radius:50%"></span>Ajustada</span>`;
+  const items = DEPTS.map(d=>{const r=aggregate(y,sx,d); return {name:d.nombre, a:crudeRate(r), b:adjRate(r)};})
+    .sort((a,b)=>b.b-a.b);
+  dumbbellChart("ch-ajdumb",{items, aName:"bruta", bName:"ajustada",
+    aColor:cssVar("--s2"), bColor:cssVar("--s1"), vFmt:v=>fmt(v,1)+" por 100 mil", arrow:true});
+  registerTable("ajdumb",["Departamento","Bruta","Ajustada","Efecto de la edad"],
+    items.map(it=>[it.name,fmt(it.a,1),fmt(it.b,1),fmt(it.a-it.b,1)]));
+}
+
+// ── Sección 6 · Proyecciones ──
+function renderProyecciones(){
+  const dp = state.depto;
+  const ALL = YEARS.concat(PROJ_YEARS);
+  const hist = YEARS.map(yy=>projDeaths(yy,"base"));
+  const base = PROJ_YEARS.map(yy=>projDeaths(yy,"base"));
+  const opt  = PROJ_YEARS.map(yy=>projDeaths(yy,"opt"));
+  const pes  = PROJ_YEARS.map(yy=>projDeaths(yy,"pes"));
+  const b80 = PROJ_YEARS.map(yy=>fanBand(yy,"base",1));
+  const b95 = PROJ_YEARS.map(yy=>fanBand(yy,"base",1.7));
+  const off = YEARS.length-1;                        // el abanico arranca en 2025
+  const kh = document.getElementById("kpi-proy"); kh.innerHTML="";
+  const ev35 = lifeExpectancy(aggregate(2035,"T",dp,"base"));
+  const aj35 = adjRate(aggregate(2035,"T",dp,"base"));
+  [
+    kpiTile({lbl:"Defunciones proyectadas 2035 (base)", v:base[base.length-1], unit:"", dec:0,
+      pv:null, chip:{cls:"warn", txt:`+${fmt((base[base.length-1]/hist[hist.length-1]-1)*100,0)} % vs. 2025`}}),
+    kpiTile({lbl:"Esperanza de vida 2035 (base)", v:ev35, unit:"años", dec:1,
+      pv:null, chip:{cls:"good", txt:`+${fmt(ev35-lifeExpectancy(aggregate(2025,"T",dp)),1)} años vs. 2025`}}),
+    kpiTile({lbl:"Tasa ajustada 2035 (base)", v:aj35, unit:"por 100 mil", dec:1,
+      pv:null, chip:{cls:"good", txt:`−${fmt((1-aj35/adjRate(aggregate(2025,"T",dp)))*100,0)} % vs. 2025`}}),
+    kpiTile({lbl:"Ahorro del escenario de intervención", v:base[base.length-1]-opt[opt.length-1], unit:"muertes en 2035", dec:0,
+      pv:null, chip:{cls:"good", txt:"prevención + atención ENT"}}),
+  ].forEach(k=>kh.appendChild(k));
+
+  document.getElementById("leg-fan").innerHTML =
+    `<span class="li"><span class="lk" style="background:var(--s1)"></span>Histórico y base</span>
+     <span class="li"><span class="lk" style="background:var(--s3)"></span>Intervención ENT</span>
+     <span class="li"><span class="lk" style="background:var(--s2)"></span>Estancamiento</span>
+     <span class="li"><span class="lsw" style="background:var(--s1);opacity:.25"></span>Abanico 80/95 %</span>`;
+  lineChart("ch-fan",{
+    series:[
+      {name:"Histórico", color:"var(--s1)", data:hist, noLabel:true},
+      {name:"Base", color:"var(--s1)", data:[hist[off]].concat(base), offset:off, dash:true},
+      {name:"Intervención", color:"var(--s3)", data:[hist[off]].concat(opt), offset:off, dash:true},
+      {name:"Estancamiento", color:"var(--s2)", data:[hist[off]].concat(pes), offset:off, dash:true},
+    ],
+    bands:[
+      {hi:[hist[off]].concat(b95.map(b=>b.hi)), lo:[hist[off]].concat(b95.map(b=>b.lo)), offset:off, color:cssVar("--s1"), opacity:.08},
+      {hi:[hist[off]].concat(b80.map(b=>b.hi)), lo:[hist[off]].concat(b80.map(b=>b.lo)), offset:off, color:cssVar("--s1"), opacity:.13},
+    ],
+    xs:ALL, yFmt:v=>fmt(Math.round(v)), h:270, ymin0:false, xTickEvery:5});
+  registerTable("fan",["Año","Base","Intervención ENT","Estancamiento"],
+    PROJ_YEARS.map((yy,i)=>[yy,fmt(Math.round(base[i])),fmt(Math.round(opt[i])),fmt(Math.round(pes[i]))]));
+
+  // pirámide 2025 (barras llenas) vs. 2035 (contorno): el envejecimiento que viene
+  document.getElementById("leg-pir").innerHTML =
+    `<span class="li"><span class="lsw" style="background:var(--s1)"></span>Hombres 2025</span>
+     <span class="li"><span class="lsw" style="background:var(--s2)"></span>Mujeres 2025</span>
+     <span class="li"><span class="lsw" style="border:1.5px solid var(--ink);background:transparent"></span>Proyección 2035</span>`;
+  const host = document.getElementById("ch-pir"); host.innerHTML="";
+  const W = Math.max(host.clientWidth||520,320), rowH=12, gap=3;
+  const m = {t:8,r:14,b:22,l:14}, cw=46;
+  const H = AGES.length*(rowH+gap)+m.t+m.b;
+  const half = (W-m.l-m.r-cw)/2;
+  const p25H = AGES.map((g,gi)=>{let s=0;(dp?[dp]:DEPTS).forEach(d=>s+=popCell(2025,d,"H",gi));return s;});
+  const p25M = AGES.map((g,gi)=>{let s=0;(dp?[dp]:DEPTS).forEach(d=>s+=popCell(2025,d,"M",gi));return s;});
+  const p35H = AGES.map((g,gi)=>{let s=0;(dp?[dp]:DEPTS).forEach(d=>s+=popCell(2035,d,"H",gi));return s;});
+  const p35M = AGES.map((g,gi)=>{let s=0;(dp?[dp]:DEPTS).forEach(d=>s+=popCell(2035,d,"M",gi));return s;});
+  const vmax = Math.max(...p25H,...p25M,...p35H,...p35M)*1.04;
+  const svg = svgEl("svg",{viewBox:`0 0 ${W} ${H}`, role:"img"});
+  const cx = m.l+half;
+  AGES.forEach((g,gi)=>{
+    const yy = m.t+(AGES.length-1-gi)*(rowH+gap);
+    const wh=half*p25H[gi]/vmax, wm=half*p25M[gi]/vmax;
+    const wh3=half*p35H[gi]/vmax, wm3=half*p35M[gi]/vmax;
+    svg.appendChild(svgEl("rect",{x:cx-wh,y:yy,width:Math.max(wh,1),height:rowH,fill:"var(--s1)",rx:2,opacity:.85}));
+    svg.appendChild(svgEl("rect",{x:cx+cw,y:yy,width:Math.max(wm,1),height:rowH,fill:"var(--s2)",rx:2,opacity:.85}));
+    svg.appendChild(svgEl("rect",{x:cx-wh3,y:yy,width:Math.max(wh3,1),height:rowH,fill:"none",stroke:"var(--ink)","stroke-width":1.2,rx:2}));
+    svg.appendChild(svgEl("rect",{x:cx+cw,y:yy,width:Math.max(wm3,1),height:rowH,fill:"none",stroke:"var(--ink)","stroke-width":1.2,rx:2}));
+    const t = svgEl("text",{x:cx+cw/2,y:yy+rowH-2,"text-anchor":"middle","font-size":9,fill:"var(--muted)"});
+    t.textContent = g.label; svg.appendChild(t);
+    const hit = svgEl("rect",{x:0,y:yy-1,width:W,height:rowH+2,fill:"transparent"});
+    hit.addEventListener("pointermove", ev=>showTip(ev.clientX,ev.clientY,"Edad "+g.label,[
+      {color:cssVar("--s1"), name:"hombres 2025 → 2035", value:fmt(Math.round(p25H[gi]/1000))+" → "+fmt(Math.round(p35H[gi]/1000))+" mil"},
+      {color:cssVar("--s2"), name:"mujeres 2025 → 2035", value:fmt(Math.round(p25M[gi]/1000))+" → "+fmt(Math.round(p35M[gi]/1000))+" mil"},
+    ]));
+    hit.addEventListener("pointerleave", hideTip);
+    svg.appendChild(hit);
+  });
+  const capL = svgEl("text",{x:cx,y:H-6,"text-anchor":"end","font-size":10.5,fill:"var(--muted)"});
+  capL.textContent = "← hombres"; svg.appendChild(capL);
+  const capR = svgEl("text",{x:cx+cw,y:H-6,"text-anchor":"start","font-size":10.5,fill:"var(--muted)"});
+  capR.textContent = "mujeres →"; svg.appendChild(capR);
+  host.appendChild(svg);
+  registerTable("pir",["Edad","H 2025","H 2035","M 2025","M 2035"],
+    AGES.map((g,gi)=>[g.label,fmt(Math.round(p25H[gi])),fmt(Math.round(p35H[gi])),fmt(Math.round(p25M[gi])),fmt(Math.round(p35M[gi]))]).reverse());
+}
+/* ═══════════ BLOQUE F · CONTROLADOR ═══════════ */
+
+function renderAll(){
+  renderPanorama();
+  renderENT();
+  renderMaterna();
+  renderIncidencia();
+  renderPrevalencia();
+  renderAjuste();
+  renderProyecciones();
+}
+
+(function initFilters(){
+  const fa = document.getElementById("f-anio");
+  YEARS.slice().reverse().forEach(y=>{ const o=document.createElement("option"); o.value=y; o.textContent=y; fa.appendChild(o); });
+  fa.value = state.anio;
+  fa.addEventListener("change", ()=>{ state.anio = +fa.value; renderAll(); });
+
+  document.getElementById("f-sexo").addEventListener("change", ev=>{ state.sexo = ev.target.value; renderAll(); });
+
+  const fd = document.getElementById("f-depto");
+  DEPTS.slice().sort((a,b)=>a.nombre.localeCompare(b.nombre)).forEach(d=>{
+    const o=document.createElement("option"); o.value=d.id; o.textContent=d.nombre; fd.appendChild(o);
+  });
+  fd.addEventListener("change", ()=>{ state.depto = DEPTS.find(d=>d.id===fd.value)||null; renderAll(); });
+
+  document.getElementById("btn-reset").addEventListener("click", ()=>{
+    state.anio=2025; state.sexo="T"; state.depto=null;
+    fa.value=2025; document.getElementById("f-sexo").value="T"; fd.value="";
+    renderAll();
+  });
+
+  // tema: SIEMPRE claro al abrir (petición de Daniel: fondo fácil de leer);
+  // el modo oscuro solo se activa con el botón y se recuerda en localStorage.
+  const saved = localStorage.getItem("tema-sv");
+  if(saved === "dark") document.documentElement.setAttribute("data-theme","dark");
+  document.getElementById("btn-tema").addEventListener("click", ()=>{
+    const next = isDark() ? "light" : "dark";
+    if(next==="dark") document.documentElement.setAttribute("data-theme","dark");
+    else document.documentElement.removeAttribute("data-theme");
+    localStorage.setItem("tema-sv", next);
+    renderAll();                                   // canvas y mapas calculan color en JS
+  });
+})();
+
+let _rz; window.addEventListener("resize", ()=>{ clearTimeout(_rz); _rz=setTimeout(renderAll,200); });
+
+// modo impresión (?print=1): abre la ficha metodológica para que salga en el PDF
+if(location.search.includes("print")) document.querySelector("details.ficha").setAttribute("open","");
+
+renderAll();
+</script>
+</body>
+</html>
